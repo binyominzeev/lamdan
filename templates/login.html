@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Belépés{% endblock %}
+{% block content %}
+<div class="login-layout">
+  <section class="intro"><span class="eyebrow">TANULÁS · MEGÉRTÉS · FEJLŐDÉS</span><h1>A szöveghez vezető út, <em>lépésről lépésre.</em></h1><p>Héber források, személyes jegyzetek és átgondolt tanári visszajelzés – egy helyen.</p><div class="hebrew-decor" lang="he" dir="rtl">ללמוד ולהבין</div></section>
+  <section class="card login-card"><span class="eyebrow">ÜDVÖZLÜNK</span><h2>Jó újra látni.</h2><p class="muted">Lépj be a tanuláshoz.</p>
+    <form method="post" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Felhasználónév<input name="username" autocomplete="username" required autofocus maxlength="80"></label>
+      <label>Jelszó<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="button">Belépés <span>→</span></button>
+    </form>
+    <div class="card-bottom">Meghívót kaptál? <a href="{{ url_for('invite_code') }}">Fiók aktiválása →</a></div>
+  </section>
+</div>
+{% endblock %}

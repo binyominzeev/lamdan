@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Fiók aktiválása{% endblock %}
+{% block content %}
+<section class="card narrow"><span class="eyebrow">ÜDVÖZLÜNK, {{ student.name|upper }}</span><h1>Állítsd be a jelszavad</h1><p>A felhasználóneved: <strong>{{ student.username }}</strong>. A meghívó egyszer használható.</p>
+<form method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Jelszó<input type="password" name="password" maxlength="1024" autocomplete="new-password" required></label><label>Jelszó újra<input type="password" name="confirm" maxlength="1024" autocomplete="new-password" required></label><button class="button">Fiók aktiválása →</button></form></section>
+{% endblock %}

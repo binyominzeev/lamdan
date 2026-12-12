@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173e38">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="LAMDAN">
+  <title>{% block title %}LAMDAN{% endblock %} · LAMDAN</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icon-192.png') }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">ל</span> LAMDAN</a>
+    {% if current_user %}
+    <nav>
+      <a href="{{ url_for('index') }}">Kezdőlap</a>
+      {% if current_user.role == 'teacher' %}<a href="{{ url_for('analyses') }}">Szóelemzések</a>{% endif %}
+      <span class="user-name">{{ current_user.name }}</span>
+      <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="link-button">Kilépés</button></form>
+    </nav>
+    {% endif %}
+  </div>
+</header>
+<main class="container">
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="notice {{ 'error' if category == 'error' else '' }}" role="status">{{ message }}</div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<footer>A figyelmes tanulás tere · LAMDAN</footer>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Meghívó{% endblock %}
+{% block content %}
+<section class="card narrow"><span class="eyebrow">ELSŐ LÉPÉS</span><h1>Meghívókód megadása</h1><p>Írd be a tanárodtól kapott kódot, vagy nyisd meg a meghívó hivatkozását.</p>
+<form method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Meghívókód<input name="code" required maxlength="128" autocomplete="off"></label><button class="button">Tovább →</button></form></section>
+{% endblock %}

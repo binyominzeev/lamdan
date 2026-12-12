@@ -1,0 +1,21 @@
+Fejleszd ki a **LAMDAN** tanulási alkalmazás első működő verzióját.
+
+**Adatbázis:** SQLite. Használd a projekthez legjobban illeszkedő ORM-et.
+
+**Fő funkciók:**
+
+1. **Felhasználók:** tanár által létrehozott tanulói fiókok, egyedi meghívókód és QR-kód, biztonságos belépés, szerepkörök (tanár/tanuló).
+2. **Tanári felület:** tanulók kezelése, tanulócsoportok létrehozása, tananyagok és feladatok kiosztása, üzenetek küldése.
+3. **Forrásfeldolgozás:** héber szövegek megjelenítése, szavakra kattintva AI-alapú magyar fordítás, szótári és nyelvtani elemzés. Az AI-eredményeket mentsd és használd újra.
+4. **Szókincs:** személyes szótár, szavankénti ismereti szint jelölése, fejlődés követése.
+5. **Tanulási napló:** saját fordítás, megértés összefoglalása, kérdések és önértékelés rögzítése.
+6. **Haladás:** személyes tanulási előzmények, fejlődési statisztikák, tanári áttekintő.
+7. **Üzenetek:** tanári üzenetek és új feladatokról szóló értesítések.
+
+**Felületi elvek:** letisztult, mobilbarát, magyar nyelvű felület; a héber szövegek megfelelő RTL-megjelenítése. A tanulók csak saját személyes adataikat és naplójukat láthassák, a tanár rendelkezzen csoportszintű áttekintéssel.
+
+Ne építs gamifikációt, ranglistát vagy felesleges komplex funkciókat. Az AI-elemzések legyenek ellenőrizhetők és javíthatók a tanár által.
+
+Először készíts működő, végigjárható alapfolyamatot: tanár létrehoz egy tanulót → tanuló belép → tanár forrást oszt ki → tanuló szavakat dolgoz fel → fordít és naplóz → tanár látja az eredményt.
+
+A végén adj telepítési, adatbázis-inicializálási és indítási útmutatót.

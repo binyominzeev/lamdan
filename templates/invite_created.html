@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Meghívó elkészült{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('teacher_dashboard') }}">← Vissza a tanári felületre</a>
+<section class="card narrow"><span class="eyebrow">MEGHÍVÓ ELKÉSZÜLT</span><h1>{{ student.name }}</h1><p>Oszd meg biztonságosan a tanulóval. A meghívó 7 napig érvényes és egyszer használható. Ez az egyetlen alkalom, amikor a kódot megjelenítjük.</p>
+<img class="qr" src="data:image/png;base64,{{ qr }}" alt="Meghívó QR-kód">
+<label>Meghívókód<textarea readonly rows="2">{{ token }}</textarea></label>
+<label>Meghívó hivatkozása<textarea readonly rows="3">{{ invite_url }}</textarea></label>
+<p class="muted">Felhasználónév: {{ student.username }}. A QR-kód működéséhez az alkalmazás címét megfelelően kell beállítani.</p></section>
+{% endblock %}

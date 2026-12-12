@@ -1,0 +1,7 @@
+Flask>=3.0,<4
+Flask-SQLAlchemy>=3.1,<4
+cryptography>=41
+python-dotenv>=1.0,<2
+pywebpush>=2.0,<3
+qrcode[pil]>=7.4,<9
+requests>=2.31,<3

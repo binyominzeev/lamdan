@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ assignment.source.title }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('student_dashboard') }}">← Vissza a tanulótérbe</a>
+<div class="page-heading"><div><span class="eyebrow">FORRÁSFELDOLGOZÁS</span><h1>{{ assignment.source.title }}</h1><p>Kattints egy héber szóra az elemzéshez, majd rögzítsd a gondolataidat.</p></div></div>
+{% if assignment.instructions %}<div class="notice"><strong>Tanári útmutató</strong><br>{{ assignment.instructions }}</div>{% endif %}
+<div class="grid assignment-grid"><section class="card"><span class="eyebrow">A FORRÁSSZÖVEG</span><h2>Olvasd el figyelmesen.</h2><p class="muted">A szavakra kattintva megnyílik a szótári elemzés.</p>
+<div class="source-text" dir="rtl" lang="he">{% for part in parts %}{% if is_word(part) %}<form method="post" action="{{ url_for('word_analysis', assignment_id=assignment.id) }}" class="word-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="word" value="{{ part }}"><button class="hebrew-word" lang="he">{{ part }}</button></form>{% else %}{{ part }}{% endif %}{% endfor %}</div>
+<p class="small muted">Az AI által készített elemzések tévedhetnek. Keresd a tanár által ellenőrzött jelölést.</p></section>
+<section class="card"><span class="eyebrow">SAJÁT GONDOLATOK</span><h2>Tanulási napló</h2><p class="muted">A bejegyzésedet te és a tanárod láthatjátok.</p>
+<form method="post" action="{{ url_for('save_journal', assignment_id=assignment.id) }}" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label>Saját fordítás<textarea name="translation" rows="5" maxlength="20000">{{ journal.translation if journal else '' }}</textarea></label>
+<label>Mit értettem meg?<textarea name="summary" rows="3" maxlength="10000">{{ journal.summary if journal else '' }}</textarea></label>
+<label>Kérdéseim<textarea name="questions" rows="3" maxlength="10000">{{ journal.questions if journal else '' }}</textarea></label>
+<label>Önértékelés<select name="self_rating">{% for n in range(1, 6) %}<option value="{{ n }}" {{ 'selected' if journal and journal.self_rating == n else '' }}>{{ n }} / 5</option>{% endfor %}</select></label><button class="button">Napló mentése →</button></form></section></div>
+{% endblock %}

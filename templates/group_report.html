@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ group.name }} áttekintése{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('teacher_dashboard') }}">← Vissza a tanári felületre</a>
+<div class="page-heading"><div><span class="eyebrow">CSOPORTOS ÁTTEKINTÉS</span><h1>{{ group.name }}</h1><p>A csoport jelenlegi tagjainak összesített haladása.</p></div></div>
+<div class="stats"><div><strong>{{ rows|length }}</strong><span>tanuló</span></div><div><strong>{{ rows|sum(attribute='assignments') }}</strong><span>kiosztott feladat</span></div><div><strong>{{ rows|sum(attribute='journals') }}</strong><span>naplóbejegyzés</span></div><div><strong>{{ rows|sum(attribute='known') }}</strong><span>ismert szó összesen</span></div></div>
+<section class="card"><span class="eyebrow">TANULÓK</span><h2>Egyéni haladás</h2>{% for row in rows %}<a class="list-row row-link" href="{{ url_for('student_report', student_id=row.student.id) }}"><div><strong>{{ row.student.name }}</strong><div class="muted small">{{ row.assignments }} feladat · {{ row.journals }} napló · {{ row.known }} ismert szó</div></div><span>→</span></a>{% else %}<p class="empty">Még nincs tag a csoportban.</p>{% endfor %}</section>
+{% endblock %}
