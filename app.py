@@ -425,8 +425,10 @@ def create_app(test_config=None):
         sources = Source.query.filter_by(teacher_id=teacher.id).order_by(Source.id.desc()).all()
         assignments = Assignment.query.join(Source).filter(Source.teacher_id == teacher.id).order_by(Assignment.created_at.desc()).all()
         memberships = Membership.query.join(Group).filter(Group.teacher_id == teacher.id).all()
+        sent = Message.query.filter_by(teacher_id=teacher.id).order_by(Message.created_at.desc(), Message.id.desc()).limit(10).all()
+        names = {student.id: student.name for student in students}
         return render_template("teacher.html", students=students, groups=groups, sources=sources,
-                               assignments=assignments, memberships=memberships)
+                               assignments=assignments, memberships=memberships, sent=sent, names=names)
 
     @app.post("/tanar/tanulo")
     @require_role("teacher")
@@ -548,7 +550,8 @@ def create_app(test_config=None):
         journals = {j.assignment_id: j for j in Journal.query.join(Assignment).filter(Assignment.student_id == student.id).all()}
         vocab = Vocabulary.query.filter_by(student_id=student.id).order_by(Vocabulary.updated_at.desc()).all()
         events = VocabularyEvent.query.join(Vocabulary).filter(Vocabulary.student_id == student.id).order_by(VocabularyEvent.created_at.desc(), VocabularyEvent.id.desc()).all()
-        return render_template("report.html", student=student, assignments=assignments, journals=journals, vocab=vocab, events=events)
+        sent = Message.query.filter_by(student_id=student.id, teacher_id=teacher.id).order_by(Message.created_at.desc(), Message.id.desc()).all()
+        return render_template("report.html", student=student, assignments=assignments, journals=journals, vocab=vocab, events=events, sent=sent)
 
     @app.get("/tanar/csoport/<int:group_id>")
     @require_role("teacher")
@@ -565,6 +568,43 @@ def create_app(test_config=None):
             known = Vocabulary.query.filter_by(student_id=student.id, level=3).count()
             rows.append({"student": student, "assignments": assignments, "journals": journals, "known": known})
         return render_template("group_report.html", group=group, rows=rows)
+
+    def owned_source(teacher, source_id):
+        source = db.session.get(Source, source_id)
+        if not source or source.teacher_id != teacher.id:
+            abort(404)
+        return source
+
+    @app.get("/tanar/forras/<int:source_id>")
+    @require_role("teacher")
+    def teacher_source(teacher, source_id):
+        source = owned_source(teacher, source_id)
+        parts = re.split(f"({HEBREW_WORD})", source.text)
+        words = sorted({part for part in parts if is_word(part)})
+        entries = {}
+        for start in range(0, len(words), 500):
+            entries.update({e.word: e for e in Analysis.query.filter(Analysis.word.in_(words[start:start + 500]))})
+        counts = dict(db.session.query(Vocabulary.analysis_id, db.func.count(Vocabulary.id))
+                      .join(User, User.id == Vocabulary.student_id).filter(User.teacher_id == teacher.id)
+                      .group_by(Vocabulary.analysis_id))
+        states = {w: ("reviewed" if entries[w].reviewed else "shared") if w in entries else "new" for w in words}
+        users = {w: counts.get(entries[w].id, 0) for w in words if w in entries}
+        return render_template("teacher_source.html", source=source, parts=parts, is_word=is_word,
+                               states=states, users=users)
+
+    @app.post("/tanar/forras/<int:source_id>/szo")
+    @require_role("teacher")
+    def teacher_source_word(teacher, source_id):
+        source = owned_source(teacher, source_id)
+        word = required("word", 200)
+        if not is_word(word) or word not in re.findall(HEBREW_WORD, source.text):
+            abort(400, "A szó nem szerepel a forrásban.")
+        entry, error = get_or_create_analysis(word)
+        if error:
+            flash(error, "error")
+            return redirect(url_for("teacher_source", source_id=source.id))
+        db.session.commit()
+        return redirect(url_for("analyses", _anchor=f"elemzes-{entry.id}"))
 
     @app.get("/tanar/elemzesek")
     @require_role("teacher")
@@ -667,6 +707,22 @@ def create_app(test_config=None):
                 session.pop("push_subscription_id", None)
         return "", 204
 
+    def get_or_create_analysis(word):
+        entry = Analysis.query.filter_by(word=word).first()
+        if entry:
+            return entry, None
+        if not app.config["OPENAI_API_KEY"]:
+            return None, "Ehhez a szóhoz még nincs elemzés. Kérd meg a tanárt, vagy állítsatok be AI-szolgáltatást."
+        try:
+            data = generate_analysis(word, app.config["OPENAI_API_KEY"], app.config["OPENAI_MODEL"])
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+            app.logger.warning("AI-elemzés sikertelen: %s", type(exc).__name__)
+            return None, "Az AI-elemzés nem sikerült. Próbáld újra később, vagy kérj tanári elemzést."
+        entry = Analysis(word=word, **data)
+        db.session.add(entry)
+        db.session.flush()
+        return entry, None
+
     @app.get("/feladat/<int:assignment_id>")
     @require_role("student")
     def assignment_view(student, assignment_id):
@@ -693,20 +749,10 @@ def create_app(test_config=None):
         word = required("word", 200)
         if not is_word(word) or word not in re.findall(HEBREW_WORD, assignment.source.text):
             abort(400, "A szó nem szerepel a forrásban.")
-        entry = Analysis.query.filter_by(word=word).first()
-        if not entry:
-            if not app.config["OPENAI_API_KEY"]:
-                flash("Ehhez a szóhoz még nincs elemzés. Kérd meg a tanárt, vagy állítsatok be AI-szolgáltatást.", "error")
-                return redirect(url_for("assignment_view", assignment_id=assignment.id))
-            try:
-                data = generate_analysis(word, app.config["OPENAI_API_KEY"], app.config["OPENAI_MODEL"])
-            except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
-                app.logger.warning("AI-elemzés sikertelen: %s", type(exc).__name__)
-                flash("Az AI-elemzés nem sikerült. Próbáld újra később, vagy kérj tanári elemzést.", "error")
-                return redirect(url_for("assignment_view", assignment_id=assignment.id))
-            entry = Analysis(word=word, **data)
-            db.session.add(entry)
-            db.session.flush()
+        entry, error = get_or_create_analysis(word)
+        if error:
+            flash(error, "error")
+            return redirect(url_for("assignment_view", assignment_id=assignment.id))
         vocab = Vocabulary.query.filter_by(student_id=student.id, analysis_id=entry.id).first()
         if not vocab:
             vocab = Vocabulary(student_id=student.id, analysis_id=entry.id)
@@ -714,7 +760,7 @@ def create_app(test_config=None):
             db.session.flush()
             db.session.add(VocabularyEvent(vocabulary_id=vocab.id, level=0))
         db.session.commit()
-        return redirect(url_for("vocabulary_word", vocab_id=vocab.id))
+        return redirect(url_for("vocabulary_word", vocab_id=vocab.id, feladat=assignment.id))
 
     @app.route("/szotar/<int:vocab_id>", methods=["GET", "POST"])
     @require_role("student")
@@ -722,6 +768,10 @@ def create_app(test_config=None):
         vocab = db.session.get(Vocabulary, vocab_id)
         if not vocab or vocab.student_id != student.id:
             abort(404)
+        back_id = request.args.get("feladat", type=int)
+        back = db.session.get(Assignment, back_id) if back_id else None
+        if not back or back.student_id != student.id:
+            back_id = None
         if request.method == "POST":
             level = request.form.get("level", type=int)
             if level not in range(4):
@@ -732,8 +782,8 @@ def create_app(test_config=None):
                 db.session.add(VocabularyEvent(vocabulary_id=vocab.id, level=level))
             db.session.commit()
             flash("Az ismereti szintet mentettük.")
-            return redirect(url_for("vocabulary_word", vocab_id=vocab.id))
-        return render_template("word.html", vocab=vocab)
+            return redirect(url_for("vocabulary_word", vocab_id=vocab.id, feladat=back_id))
+        return render_template("word.html", vocab=vocab, back_id=back_id)
 
     @app.post("/feladat/<int:assignment_id>/naplo")
     @require_role("student")

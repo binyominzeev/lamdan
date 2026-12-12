@@ -409,3 +409,53 @@ def test_teacher_sees_word_counts(application, client):
     login(client, "tanar", "teacher-password")
     page = client.get("/tanar/elemzesek").get_data(as_text=True)
     assert "2 tanuló szótárában" in page and "Idegen" not in page
+
+
+def test_teacher_can_click_source_words(application, client):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        source = Source(teacher_id=teacher.id, title="Szöveg", text="שלום עולם")
+        second = User(name="Másik tanár", username="masik-tanar", role="teacher")
+        db.session.add(second)
+        db.session.flush()
+        foreign = Source(teacher_id=second.id, title="Idegen", text="שלום")
+        db.session.add_all([source, foreign, Analysis(word="שלום", translation="béke", dictionary="d", grammar="g", reviewed=True)])
+        db.session.commit()
+        source_id, foreign_id = source.id, foreign.id
+    login(client, "tanar", "teacher-password")
+    page = client.get(f"/tanar/forras/{source_id}").get_data(as_text=True)
+    assert re.search(r'word-mine"[^>]*>שלום<', page) and re.search(r'word-new"[^>]*>עולם<', page)
+    assert client.get(f"/tanar/forras/{foreign_id}").status_code == 404
+    response = post(client, f"/tanar/forras/{source_id}/szo", {"word": "שלום"})
+    assert response.status_code == 302 and "#elemzes-" in response.headers["Location"]
+
+
+def test_teacher_sees_sent_messages(application, client):
+    login(client, "tanar", "teacher-password")
+    post(client, "/tanar/tanulo", {"name": "Anna", "username": "anna"})
+    with application.app_context():
+        student_id = User.query.filter_by(username="anna").one().id
+    post(client, "/tanar/uzenet", {"student_id": student_id, "text": "Jó munkát!"})
+    assert "Jó munkát!" in client.get("/tanar").get_data(as_text=True)
+    assert "Jó munkát!" in client.get(f"/tanar/tanulo/{student_id}").get_data(as_text=True)
+
+
+def test_word_page_back_link_returns_to_text(application, client):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        student = User(name="Diák", username="diak", role="student", teacher_id=teacher.id,
+                       password_hash=generate_password_hash("a"))
+        source = Source(teacher_id=teacher.id, title="Szöveg", text="שלום")
+        entry = Analysis(word="שלום", translation="béke", dictionary="d", grammar="g")
+        db.session.add_all([student, source, entry])
+        db.session.flush()
+        assignment = Assignment(source_id=source.id, student_id=student.id)
+        db.session.add(assignment)
+        db.session.commit()
+        assignment_id = assignment.id
+    login(client, "diak", "a")
+    response = post(client, f"/feladat/{assignment_id}/szo", {"word": "שלום"})
+    assert response.headers["Location"].endswith(f"feladat={assignment_id}")
+    page = client.get(response.headers["Location"]).get_data(as_text=True)
+    assert f'href="/feladat/{assignment_id}"' in page and "Vissza a szöveghez" in page
+    assert "Vissza a tanulótérbe" in client.get(response.headers["Location"].split("?")[0]).get_data(as_text=True)
