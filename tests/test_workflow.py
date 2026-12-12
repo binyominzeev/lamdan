@@ -264,6 +264,83 @@ def test_browser_and_home_screen_icons(client):
     assert client.get("/static/favicon.svg").status_code == 200
 
 
+def test_notification_badge_is_transparent_and_monochrome(client):
+    worker = client.get("/service-worker.js").get_data(as_text=True)
+    assert 'badge: "/static/notification-badge.png"' in worker
+    response = client.get("/static/notification-badge.png")
+    assert response.status_code == 200 and response.mimetype == "image/png"
+    badge = Image.open(BytesIO(response.data)).convert("RGBA")
+    assert badge.size == (192, 192)
+    assert badge.getpixel((0, 0))[3] == 0
+    assert badge.getchannel("A").getbbox() is not None
+    assert all(badge.getchannel(channel).getextrema() == (255, 255) for channel in "RGB")
+
+
+def test_assignment_push_for_new_group_members_only(application, client, monkeypatch):
+    application.config["VAPID_PRIVATE_KEY"] = "test-key"
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        students = [User(name=name, username=name, role="student", teacher_id=teacher.id)
+                    for name in ("existing", "new", "unsubscribed", "outside")]
+        source = Source(teacher_id=teacher.id, title="Feladat", text="שלום")
+        group = Group(name="Csoport", teacher_id=teacher.id)
+        db.session.add_all([*students, source, group])
+        db.session.flush()
+        db.session.add_all([Membership(group_id=group.id, student_id=student.id) for student in students[:3]])
+        db.session.add(Assignment(source_id=source.id, student_id=students[0].id))
+        for student, suffix in ((students[0], "existing"), (students[1], "new"),
+                                (students[1], "expired"), (students[3], "outside")):
+            db.session.add(PushSubscription(student_id=student.id, endpoint=f"https://fcm.googleapis.com/{suffix}",
+                                            p256dh="test", auth="test"))
+        db.session.commit()
+        source_id, group_id = source.id, group.id
+        new_id = students[1].id
+    calls = []
+
+    def fake_push(**kwargs):
+        calls.append(kwargs)
+        if kwargs["subscription_info"]["endpoint"].endswith("/expired"):
+            response = requests.Response()
+            response.status_code = 410
+            raise WebPushException("expired", response=response)
+
+    monkeypatch.setattr("app.webpush", fake_push)
+    login(client, "tanar", "teacher-password")
+    data = {"source_id": str(source_id), "target": f"group:{group_id}"}
+    response = post(client, "/tanar/kiosztas", data, follow=True).get_data(as_text=True)
+    assert "2 tanuló kapta meg a feladatot" in response
+    assert "1 tanulónak nincs bekapcsolt push értesítése" in response
+    assert "1 eszközre nem sikerült push értesítést küldeni" in response
+    assert {call["subscription_info"]["endpoint"] for call in calls} == {
+        "https://fcm.googleapis.com/new", "https://fcm.googleapis.com/expired"}
+    assert all(call["data"] == "{}" for call in calls)
+    with application.app_context():
+        assert Assignment.query.count() == 3
+        assert Message.query.count() == 2
+        assert Message.query.filter_by(student_id=new_id).one().text == "Új feladatot kaptál: Feladat"
+        assert PushSubscription.query.count() == 3
+    response = post(client, "/tanar/kiosztas", data, follow=True).get_data(as_text=True)
+    assert "0 tanuló kapta meg a feladatot" in response
+    assert len(calls) == 2
+
+
+def test_assignment_without_push_configuration_is_saved(application, client):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        student = User(name="Diák", username="diak", role="student", teacher_id=teacher.id)
+        source = Source(teacher_id=teacher.id, title="Feladat", text="שלום")
+        db.session.add_all([student, source])
+        db.session.commit()
+        student_id, source_id = student.id, source.id
+    login(client, "tanar", "teacher-password")
+    response = post(client, "/tanar/kiosztas", {
+        "source_id": str(source_id), "target": f"student:{student_id}"}, follow=True)
+    assert "push értesítések nincsenek beállítva" in response.get_data(as_text=True)
+    with application.app_context():
+        assert Assignment.query.count() == 1
+        assert Message.query.count() == 1
+
+
 def test_push_subscription_message_and_logout(application, client, monkeypatch):
     private = ec.generate_private_key(ec.SECP256R1())
     public = private.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)

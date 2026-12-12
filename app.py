@@ -298,6 +298,29 @@ def create_app(test_config=None):
         return render_template("invite_created.html", student=student, token=token, invite_url=invite_url,
                                qr=base64.b64encode(buffer.getvalue()).decode("ascii"))
 
+    def send_push_notifications(student_ids):
+        subscriptions = PushSubscription.query.filter(PushSubscription.student_id.in_(student_ids)).all()
+        subscribed = {subscription.student_id for subscription in subscriptions}
+        failures = 0
+        for subscription in subscriptions:
+            try:
+                webpush(
+                    subscription_info={"endpoint": subscription.endpoint,
+                                       "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth}},
+                    data="{}",
+                    vapid_private_key=app.config["VAPID_PRIVATE_KEY"],
+                    vapid_claims={"sub": app.config["VAPID_SUBJECT"]},
+                    timeout=5, ttl=86400,
+                )
+            except (WebPushException, requests.RequestException, ValueError) as exc:
+                status = exc.response.status_code if isinstance(exc, WebPushException) and exc.response is not None else None
+                if status in (404, 410):
+                    db.session.delete(subscription)
+                failures += 1
+                app.logger.warning("Push értesítés sikertelen, HTTP státusz: %s", status or "nincs")
+        db.session.commit()
+        return subscribed, failures
+
     @app.cli.command("init-db")
     def init_db():
         db.create_all()
@@ -495,15 +518,24 @@ def create_app(test_config=None):
                 Membership.group_id == group.id, User.teacher_id == teacher.id, User.role == "student").all()
         else:
             abort(400, "Válassz tanulót vagy csoportot.")
-        added = 0
+        added = []
         for student in students:
             if not Assignment.query.filter_by(source_id=source.id, student_id=student.id).first():
                 db.session.add(Assignment(source_id=source.id, student_id=student.id, instructions=instructions))
                 db.session.add(Message(teacher_id=teacher.id, student_id=student.id,
                                        text=f"Új feladatot kaptál: {source.title}"))
-                added += 1
+                added.append(student.id)
         db.session.commit()
-        flash(f"{added} tanuló kapta meg a feladatot. A korábbi kiosztásokat nem módosítottuk.")
+        flash(f"{len(added)} tanuló kapta meg a feladatot. A korábbi kiosztásokat nem módosítottuk.")
+        if added:
+            if not app.config["VAPID_PRIVATE_KEY"]:
+                flash("A feladatot mentettük, de a push értesítések nincsenek beállítva.", "error")
+            else:
+                subscribed, failures = send_push_notifications(added)
+                if len(subscribed) < len(added):
+                    flash(f"{len(added) - len(subscribed)} tanulónak nincs bekapcsolt push értesítése.")
+                if failures:
+                    flash(f"A feladatot mentettük, de {failures} eszközre nem sikerült push értesítést küldeni.", "error")
         return redirect(url_for("teacher_dashboard"))
 
     @app.post("/tanar/uzenet")
@@ -512,31 +544,13 @@ def create_app(test_config=None):
         student = owned_student(teacher, request.form.get("student_id", type=int))
         db.session.add(Message(student_id=student.id, teacher_id=teacher.id, text=required("text", 5000)))
         db.session.commit()
-        subscriptions = PushSubscription.query.filter_by(student_id=student.id).all()
         if not app.config["VAPID_PRIVATE_KEY"]:
             flash("Az üzenetet mentettük, de a push értesítések nincsenek beállítva.", "error")
-        elif not subscriptions:
-            flash("Az üzenetet mentettük; a tanulónak nincs bekapcsolt push értesítése.")
         else:
-            failures = 0
-            for subscription in subscriptions:
-                try:
-                    webpush(
-                        subscription_info={"endpoint": subscription.endpoint,
-                                           "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth}},
-                        data="{}",
-                        vapid_private_key=app.config["VAPID_PRIVATE_KEY"],
-                        vapid_claims={"sub": app.config["VAPID_SUBJECT"]},
-                        timeout=5, ttl=86400,
-                    )
-                except (WebPushException, requests.RequestException, ValueError) as exc:
-                    status = exc.response.status_code if isinstance(exc, WebPushException) and exc.response is not None else None
-                    if status in (404, 410):
-                        db.session.delete(subscription)
-                    failures += 1
-                    app.logger.warning("Push értesítés sikertelen, HTTP státusz: %s", status or "nincs")
-            db.session.commit()
-            if failures:
+            subscribed, failures = send_push_notifications([student.id])
+            if not subscribed:
+                flash("Az üzenetet mentettük; a tanulónak nincs bekapcsolt push értesítése.")
+            elif failures:
                 flash(f"Az üzenetet mentettük, de {failures} eszközre nem sikerült push értesítést küldeni.", "error")
             else:
                 flash("Az üzenetet mentettük és az értesítést átadtuk a push szolgáltatásnak.")

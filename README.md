@@ -26,7 +26,7 @@ Nyisd meg a http://127.0.0.1:5000 címet. A `create-teacher` interaktívan kéri
 
 Nyisd meg az alkalmazást a telefonon, majd Androidon válaszd a böngésző menüjében az „Alkalmazás telepítése” vagy „Hozzáadás a kezdőképernyőhöz” lehetőséget; iPhone-on Safariban a Megosztás → „Főképernyőhöz adás” menüpontot. A telefonról is elérhető cím és általában HTTPS szükséges; a számítógép `127.0.0.1` címe a telefonról nem érhető el. A telepített alkalmazás is internetkapcsolatot és működő kiszolgálót igényel, offline mód nincs.
 
-### Push értesítések tanári üzenetekhez
+### Push értesítések tanári üzenetekhez és feladatokhoz
 
 A push értesítéseket egyszer be kell állítani az alkalmazás szerverén. Meglévő telepítés frissítése után a projektkönyvtárban:
 
@@ -38,9 +38,9 @@ A push értesítéseket egyszer be kell állítani az alkalmazás szerverén. Me
 
 Az `init-db` a hiányzó táblát is létrehozza, meglévő adat törlése nélkül. A `generate-vapid-keys` parancs a kulcspárt a már létező `.env` fájlba menti, és meglévő kulcsot nem ír felül; csak egyszer kell futtatni. A privát VAPID-kulcs titok: a `.env` fájlról készíts védett mentést. Az opcionális `VAPID_SUBJECT` egy `mailto:` kapcsolattartási cím vagy HTTPS-URL lehet; alapértelmezésben a HTTPS-es `APP_BASE_URL`, helyi fejlesztésnél `mailto:admin@localhost`. Indítsd újra az alkalmazást, PM2 esetén például `pm2 restart lamdan`.
 
-A tanuló a saját kezdőlapján, az **Üzenetek** résznél kapcsolhatja be és ki az értesítéseket minden eszközön külön. Böngészőengedély és HTTPS szükséges (`localhost` fejlesztéshez kivétel). iPhone/iPad esetén iOS/iPadOS 16.4 vagy újabb rendszer és a Safariból főképernyőre helyezett alkalmazás szükséges; az engedélyt a telepített alkalmazásban kell megadni. A tanári üzenet mentésekor a rendszer a bekapcsolt eszközök push szolgáltatásának küldi el az értesítést. Az értesítés csak azt jelzi, hogy üzenet érkezett; annak tartalma az alkalmazásban olvasható. A feladatkiosztás értesítése továbbra is az alkalmazáson belül jelenik meg.
+A tanuló a saját kezdőlapján, az **Üzenetek** résznél kapcsolhatja be és ki az értesítéseket minden eszközön külön. Böngészőengedély és HTTPS szükséges (`localhost` fejlesztéshez kivétel). iPhone/iPad esetén iOS/iPadOS 16.4 vagy újabb rendszer és a Safariból főképernyőre helyezett alkalmazás szükséges; az engedélyt a telepített alkalmazásban kell megadni. Tanári üzenet vagy új feladat kiosztásakor a rendszer a bekapcsolt eszközök push szolgáltatásának küldi el az értesítést. Az értesítés csak azt jelzi, hogy üzenet érkezett; annak tartalma, illetve az új feladat adatai az alkalmazásban olvashatók. Egy már korábban kiosztott feladat ismételt kiosztása nem küld új értesítést.
 
-Az értesítés külső böngészős push szolgáltatáson keresztül érkezik; elérhetősége, a telefon beállításai és az energiatakarékosság befolyásolhatják a kézbesítést. Sikertelen küldéskor az üzenet megmarad, és a tanár figyelmeztetést kap. Kilépéskor az aktuális eszköz feliratkozása megszűnik; új belépés után újra bekapcsolható. A kulcspár megváltoztatása után az eszközökön újra be kell kapcsolni az értesítéseket.
+Az értesítés külső böngészős push szolgáltatáson keresztül érkezik; elérhetősége, a telefon beállításai és az energiatakarékosság befolyásolhatják a kézbesítést. Sikertelen küldéskor az üzenet és a feladat megmarad, és a tanár figyelmeztetést kap. Kilépéskor az aktuális eszköz feliratkozása megszűnik; új belépés után újra bekapcsolható. A kulcspár megváltoztatása után az eszközökön újra be kell kapcsolni az értesítéseket.
 
 ## Alapfolyamat
 
