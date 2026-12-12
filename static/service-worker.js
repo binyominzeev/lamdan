@@ -2,7 +2,7 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification("LAMDAN", {
     body: "Új tanári üzeneted érkezett.",
     icon: "/static/icon-192.png",
-    badge: "/static/notification-badge.png",
+    badge: "/static/notification-badge.png?v=2",
     data: { url: "/tanulo#uzenetek" },
   }));
 });

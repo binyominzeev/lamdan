@@ -266,13 +266,15 @@ def test_browser_and_home_screen_icons(client):
 
 def test_notification_badge_is_transparent_and_monochrome(client):
     worker = client.get("/service-worker.js").get_data(as_text=True)
-    assert 'badge: "/static/notification-badge.png"' in worker
+    assert 'badge: "/static/notification-badge.png?v=2"' in worker
     response = client.get("/static/notification-badge.png")
     assert response.status_code == 200 and response.mimetype == "image/png"
     badge = Image.open(BytesIO(response.data)).convert("RGBA")
     assert badge.size == (192, 192)
     assert badge.getpixel((0, 0))[3] == 0
-    assert badge.getchannel("A").getbbox() is not None
+    left, top, right, bottom = badge.getchannel("A").getbbox()
+    assert bottom - top >= badge.height * 0.7
+    assert left > 0 and top > 0 and right < badge.width and bottom < badge.height
     assert all(badge.getchannel(channel).getextrema() == (255, 255) for channel in "RGB")
 
 
