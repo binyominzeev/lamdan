@@ -570,7 +570,13 @@ def create_app(test_config=None):
     @require_role("teacher")
     def analyses(teacher):
         entries = Analysis.query.order_by(Analysis.updated_at.desc()).all()
-        return render_template("analyses.html", entries=entries)
+        users = {}
+        rows = (db.session.query(Vocabulary.analysis_id, User.name).join(User, User.id == Vocabulary.student_id)
+                .filter(User.teacher_id == teacher.id).order_by(User.name))
+        for analysis_id, name in rows:
+            users.setdefault(analysis_id, []).append(name)
+        entries.sort(key=lambda e: (-len(users.get(e.id, [])), e.word))
+        return render_template("analyses.html", entries=entries, users=users)
 
     @app.post("/tanar/elemzes/<int:analysis_id>")
     @require_role("teacher")

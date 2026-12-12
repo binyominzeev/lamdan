@@ -393,3 +393,19 @@ def test_word_states_in_reader(application, client):
     assert re.search(r'word-mine"[^>]*>שלום<', page)
     assert re.search(r'word-shared"[^>]*>עולם<', page)
     assert re.search(r'word-new"[^>]*>ברא<', page)
+
+
+def test_teacher_sees_word_counts(application, client):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        students = [User(name=f"Diák{i}", username=f"d{i}", role="student", teacher_id=teacher.id) for i in range(2)]
+        foreign = User(name="Idegen", username="idegen", role="student", teacher_id=None)
+        entry = Analysis(word="שלום", translation="béke", dictionary="d", grammar="g")
+        db.session.add_all(students + [foreign, entry])
+        db.session.flush()
+        for user in students + [foreign]:
+            db.session.add(Vocabulary(student_id=user.id, analysis_id=entry.id))
+        db.session.commit()
+    login(client, "tanar", "teacher-password")
+    page = client.get("/tanar/elemzesek").get_data(as_text=True)
+    assert "2 tanuló szótárában" in page and "Idegen" not in page
