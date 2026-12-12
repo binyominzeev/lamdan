@@ -368,3 +368,28 @@ def test_push_failure_keeps_message(application, client, monkeypatch, expired):
     with application.app_context():
         assert Message.query.one().text == "Mentett üzenet"
         assert PushSubscription.query.count() == (0 if expired else 1)
+
+
+def test_word_states_in_reader(application, client):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        student = User(name="Diák", username="diak", role="student", teacher_id=teacher.id,
+                       password_hash=generate_password_hash("a"))
+        other = User(name="Másik", username="masik-diak", role="student", teacher_id=teacher.id)
+        source = Source(teacher_id=teacher.id, title="Szöveg", text="שלום עולם ברא")
+        db.session.add_all([student, other, source])
+        mine = Analysis(word="שלום", translation="béke", dictionary="d", grammar="g")
+        shared = Analysis(word="עולם", translation="világ", dictionary="d", grammar="g")
+        db.session.add_all([mine, shared])
+        db.session.flush()
+        db.session.add(Vocabulary(student_id=student.id, analysis_id=mine.id))
+        db.session.add(Vocabulary(student_id=other.id, analysis_id=shared.id))
+        assignment = Assignment(source_id=source.id, student_id=student.id)
+        db.session.add(assignment)
+        db.session.commit()
+        assignment_id = assignment.id
+    login(client, "diak", "a")
+    page = client.get(f"/feladat/{assignment_id}").get_data(as_text=True)
+    assert re.search(r'word-mine"[^>]*>שלום<', page)
+    assert re.search(r'word-shared"[^>]*>עולם<', page)
+    assert re.search(r'word-new"[^>]*>ברא<', page)

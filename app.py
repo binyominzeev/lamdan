@@ -668,7 +668,17 @@ def create_app(test_config=None):
         journal = Journal.query.filter_by(assignment_id=assignment.id).first()
         # Preserve whitespace and punctuation while making Hebrew words clickable.
         parts = re.split(f"({HEBREW_WORD})", assignment.source.text)
-        return render_template("assignment.html", assignment=assignment, journal=journal, parts=parts, is_word=is_word)
+        words = sorted({part for part in parts if is_word(part)})
+        known, analyzed = set(), set()
+        for start in range(0, len(words), 500):
+            chunk = words[start:start + 500]
+            analyzed.update(w for (w,) in db.session.query(Analysis.word).filter(Analysis.word.in_(chunk)))
+            known.update(w for (w,) in db.session.query(Analysis.word).join(
+                Vocabulary, Vocabulary.analysis_id == Analysis.id).filter(
+                Vocabulary.student_id == student.id, Analysis.word.in_(chunk)))
+        states = {w: "mine" if w in known else "shared" if w in analyzed else "new" for w in words}
+        return render_template("assignment.html", assignment=assignment, journal=journal, parts=parts,
+                               is_word=is_word, states=states)
 
     @app.post("/feladat/<int:assignment_id>/szo")
     @require_role("student")
