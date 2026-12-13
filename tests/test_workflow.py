@@ -109,6 +109,63 @@ def test_complete_workflow_and_ownership(application, client):
         assert [event.level for event in VocabularyEvent.query.order_by(VocabularyEvent.id).all()] == [0, 3]
 
 
+def test_teacher_dashboard_shows_student_journals(application, client):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        other_teacher = User(name="Másik tanár", username="masik", role="teacher",
+                             password_hash=generate_password_hash("other-password"))
+        db.session.add(other_teacher)
+        db.session.flush()
+        anna = User(name="Anna", username="anna", role="student", teacher_id=teacher.id,
+                    password_hash=generate_password_hash("student-password"))
+        bela = User(name="Béla", username="bela", role="student", teacher_id=teacher.id)
+        no_assignment = User(name="Csilla", username="csilla", role="student", teacher_id=teacher.id)
+        foreign = User(name="Idegen", username="idegen", role="student", teacher_id=other_teacher.id)
+        first = Source(teacher_id=teacher.id, title="Első szöveg", text="שלום")
+        second = Source(teacher_id=teacher.id, title="Második szöveg", text="עולם")
+        foreign_source = Source(teacher_id=other_teacher.id, title="Idegen szöveg", text="שלום")
+        db.session.add_all([anna, bela, no_assignment, foreign, first, second, foreign_source])
+        db.session.flush()
+        anna_first = Assignment(student_id=anna.id, source_id=first.id)
+        anna_second = Assignment(student_id=anna.id, source_id=second.id)
+        bela_first = Assignment(student_id=bela.id, source_id=first.id)
+        foreign_assignment = Assignment(student_id=foreign.id, source_id=foreign_source.id)
+        db.session.add_all([anna_first, anna_second, bela_first, foreign_assignment])
+        db.session.flush()
+        db.session.add_all([
+            Journal(assignment_id=bela_first.id, translation="", summary="Béla gondolata",
+                    questions="", self_rating=2),
+            Journal(assignment_id=foreign_assignment.id, translation="Másik tanár titka",
+                    summary="", questions="", self_rating=3),
+        ])
+        db.session.commit()
+        assignment_id = anna_first.id
+
+    login(client, "anna", "student-password")
+    post(client, f"/feladat/{assignment_id}/naplo", {
+        "translation": "Első változat", "summary": "Megértettem", "questions": "Miért?", "self_rating": "4",
+    })
+    post(client, f"/feladat/{assignment_id}/naplo", {
+        "translation": "Új <fordítás>\nmásodik sor", "summary": "Megértettem", "questions": "Miért?", "self_rating": "5",
+    })
+    post(client, "/kilepes")
+    login(client, "tanar", "teacher-password")
+    page = client.get("/tanar").get_data(as_text=True)
+    anna_section, bela_section, csilla_section = page.split('<div class="student-overview">')[1:]
+    assert "Anna" in anna_section and "Első szöveg" in anna_section and "Második szöveg" in anna_section
+    assert "Új &lt;fordítás&gt;\nmásodik sor" in anna_section and "Első változat" not in anna_section
+    assert "Megértettem" in anna_section and "Miért?" in anna_section and "5/5" in anna_section
+    assert "Még nincs mentett naplóbejegyzés." in anna_section
+    assert "Béla gondolata" in bela_section and "2/5" in bela_section
+    assert "<strong>Fordítás:</strong> –" in bela_section
+    assert "Még nincs kiosztott feladat." in csilla_section
+    assert "Másik tanár titka" not in page
+    post(client, "/kilepes")
+    login(client, "masik", "other-password")
+    other_page = client.get("/tanar").get_data(as_text=True)
+    assert "Másik tanár titka" in other_page and "Megértettem" not in other_page
+
+
 def test_privacy_csrf_and_invite_expiry(application, client):
     with application.app_context():
         teacher = User.query.filter_by(username="tanar").one()

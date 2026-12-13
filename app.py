@@ -450,8 +450,16 @@ def create_app(test_config=None):
         memberships = Membership.query.join(Group).filter(Group.teacher_id == teacher.id).all()
         sent = Message.query.filter_by(teacher_id=teacher.id).order_by(Message.created_at.desc(), Message.id.desc()).limit(10).all()
         names = {student.id: student.name for student in students}
+        student_assignments = {student.id: [] for student in students}
+        for assignment in assignments:
+            if assignment.student_id in student_assignments:
+                student_assignments[assignment.student_id].append(assignment)
+        journals = {journal.assignment_id: journal for journal in
+                    Journal.query.join(Assignment).join(Source).join(User, User.id == Assignment.student_id)
+                    .filter(Source.teacher_id == teacher.id, User.teacher_id == teacher.id, User.role == "student").all()}
         return render_template("teacher.html", students=students, groups=groups, sources=sources,
-                               assignments=assignments, memberships=memberships, sent=sent, names=names)
+                               assignments=assignments, memberships=memberships, sent=sent, names=names,
+                               student_assignments=student_assignments, journals=journals)
 
     @app.post("/tanar/tanulo")
     @require_role("teacher")
