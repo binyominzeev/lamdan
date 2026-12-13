@@ -50,7 +50,7 @@ Az értesítés külső böngészős push szolgáltatáson keresztül érkezik; 
 4. A tanuló a feladatban héber szavakra kattint, majd szótári szintet jelöl, fordítást és naplót ment. A szintváltozások előzményként megmaradnak. A szövegben a szavak színkódoltak: zöld (folytonos alá­húzás) = már a saját szótáradban van, sárga (szaggatott) = valaki más kérésére már készült mentett elemzés, jelöletlen = még nincs elemzés. A tanár a tanuló nevére kattintva látja az eredményt, a csoport nevére kattintva a jelenlegi tagok összesítését. Kiosztáskor automatikus értesítés érkezik; a tanár külön üzenetet is küldhet.
 5. A tanár a **Szóelemzések** oldalon ellenőrizheti, javíthatja vagy AI nélkül kézzel létrehozhatja az elemzéseket. Az elemzések közös gyorsítótárban vannak: minden tanár láthatja és módosíthatja őket, és minden tanuló az aktuális változatot látja.
 
-A tanári kezdőlap **Tanulók** listájában feladatonként, külön megnyitás nélkül látható a mentett fordítás, megértés, kérdések és önértékelés; a még nem mentett naplókat is jelzi. A tanuló nevére kattintva továbbra is elérhető a részletes haladási riport.
+A tanári kezdőlap **Tanulók** listájában feladatonként pipa jelzi, hogy van-e mentett fordítás, megértés vagy kérdés; a vonás a még ki nem töltött mezőt jelöli. A bejegyzések és az önértékelés a tanuló nevére kattintva, a részletes haladási riportban olvashatók.
 
 ## Opcionális AI
 
