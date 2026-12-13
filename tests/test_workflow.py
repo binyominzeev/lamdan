@@ -146,28 +146,32 @@ def test_teacher_dashboard_shows_journal_completion(application, client):
         "translation": "Első változat", "summary": "Megértettem", "questions": "Miért?", "self_rating": "4",
     })
     post(client, f"/feladat/{assignment_id}/naplo", {
-        "translation": "Új fordítás", "summary": "  ", "questions": "Miért?", "self_rating": "5",
+        "translation": "Új <fordítás>\nmásodik sor", "summary": "  ", "questions": "Miért?", "self_rating": "5",
     })
     post(client, "/kilepes")
     login(client, "tanar", "teacher-password")
     page = client.get("/tanar").get_data(as_text=True)
     anna_section, bela_section, csilla_section = page.split('<div class="student-overview">')[1:]
     assert "Anna" in anna_section and "Első szöveg" in anna_section and "Második szöveg" in anna_section
-    anna_rows = re.findall(r'<div class="student-journal">(.*?)</div></div>', anna_section)
+    anna_rows = re.findall(r'<div class="student-journal">(.*?)</div></div>', anna_section, re.DOTALL)
     first_row = next(row for row in anna_rows if "Első szöveg" in row)
     second_row = next(row for row in anna_rows if "Második szöveg" in row)
     assert 'aria-label="Fordítás: kitöltve"' in first_row and "Fordítás ✓" in first_row
     assert 'aria-label="Megértés: nincs kitöltve"' in first_row and "Megértés –" in first_row
     assert 'aria-label="Kérdések: kitöltve"' in first_row and "Kérdések ✓" in first_row
-    assert second_row.count("nincs kitöltve") == 3 and "✓" not in second_row
+    assert second_row.count(': nincs kitöltve"') == 3 and "✓" not in second_row
     assert "Fordítás –" in bela_section and "Megértés ✓" in bela_section and "Kérdések –" in bela_section
-    assert "Új fordítás" not in page and "Miért?" not in page and "Béla gondolata" not in page
+    assert f'aria-describedby="journal-{assignment_id}-1"' in first_row
+    assert f'role="tooltip" id="journal-{assignment_id}-1">Új &lt;fordítás&gt;\nmásodik sor</span>' in first_row
+    assert f'role="tooltip" id="journal-{assignment_id}-2">Még nincs kitöltve.</span>' in first_row
+    assert f'role="tooltip" id="journal-{assignment_id}-3">Miért?</span>' in first_row
+    assert "Béla gondolata" in bela_section
     assert "Még nincs kiosztott feladat." in csilla_section
     assert "Másik tanár titka" not in page
     with application.app_context():
         anna_id = User.query.filter_by(username="anna").one().id
     report = client.get(f"/tanar/tanulo/{anna_id}").get_data(as_text=True)
-    assert "Új fordítás" in report and "Miért?" in report and "5/5" in report
+    assert "Új &lt;fordítás&gt;" in report and "Miért?" in report and "5/5" in report
     post(client, "/kilepes")
     login(client, "masik", "other-password")
     other_page = client.get("/tanar").get_data(as_text=True)
