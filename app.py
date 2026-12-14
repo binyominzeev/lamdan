@@ -21,6 +21,7 @@ from flask import Flask, abort, flash, redirect, render_template, request, send_
 from flask_sqlalchemy import SQLAlchemy
 from pywebpush import WebPushException, webpush
 from sqlalchemy import UniqueConstraint, event
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -106,6 +107,11 @@ class Analysis(db.Model):
     grammar = db.Column(db.Text, nullable=False)
     reviewed = db.Column(db.Boolean, nullable=False, default=False)
     updated_at = db.Column(db.DateTime, nullable=False, default=now)
+
+
+class ShortExplanation(db.Model):
+    word = db.Column(db.String(200), primary_key=True)
+    explanation = db.Column(db.String(500), nullable=False)
 
 
 class Vocabulary(db.Model):
@@ -326,6 +332,20 @@ def create_app(test_config=None):
         db.create_all()
         click.echo("Az adatbázis elkészült.")
 
+    @app.cli.command("backfill-short-explanations")
+    def backfill_short_explanations():
+        if not app.config["OPENAI_API_KEY"]:
+            raise click.ClickException("Az OPENAI_API_KEY nincs beállítva.")
+        words = set()
+        for source in Source.query.yield_per(100):
+            words.update(source_words(source.text))
+        try:
+            count = save_short_explanations(words, app.config["OPENAI_API_KEY"], app.config["OPENAI_MODEL"])
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+            app.logger.warning("Rövid magyarázatok készítése sikertelen: %s", type(exc).__name__)
+            raise click.ClickException("A feldolgozás megszakadt; a parancs újraindítható.") from exc
+        click.echo(f"Új rövid magyarázatok: {count}.")
+
     @app.cli.command("create-teacher")
     @click.option("--username", prompt="Felhasználónév")
     @click.option("--name", prompt="Név")
@@ -503,9 +523,20 @@ def create_app(test_config=None):
     @app.post("/tanar/forras")
     @require_role("teacher")
     def create_source(teacher):
-        db.session.add(Source(teacher_id=teacher.id, title=required("title", 200), text=required("text", 30000)))
+        source = Source(teacher_id=teacher.id, title=required("title", 200), text=required("text", 30000))
+        db.session.add(source)
         db.session.commit()
-        flash("A forrást mentettük. Most kioszthatod.")
+        words = source_words(source.text)
+        if set(words) - short_explanations(words).keys() and not app.config["OPENAI_API_KEY"]:
+            flash("A forrást mentettük, de AI-kulcs nélkül a rövid magyarázatok nem készültek el.", "error")
+        else:
+            try:
+                save_short_explanations(words, app.config["OPENAI_API_KEY"], app.config["OPENAI_MODEL"])
+            except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+                app.logger.warning("Rövid magyarázatok készítése sikertelen: %s", type(exc).__name__)
+                flash("A forrást mentettük, de nem készült el minden rövid magyarázat. Az üzemeltető újraindíthatja a feldolgozást.", "error")
+            else:
+                flash("A forrást és a rövid magyarázatokat mentettük. Most kioszthatod.")
         return redirect(url_for("teacher_dashboard"))
 
     @app.post("/tanar/kiosztas")
@@ -612,7 +643,7 @@ def create_app(test_config=None):
         states = {w: ("reviewed" if entries[w].reviewed else "shared") if w in entries else "new" for w in words}
         users = {w: counts.get(entries[w].id, 0) for w in words if w in entries}
         return render_template("teacher_source.html", source=source, parts=parts, is_word=is_word,
-                               states=states, users=users)
+                               states=states, users=users, explanations=short_explanations(words))
 
     @app.post("/tanar/forras/<int:source_id>/szo")
     @require_role("teacher")
@@ -762,7 +793,7 @@ def create_app(test_config=None):
                 Vocabulary.student_id == student.id, Analysis.word.in_(chunk)))
         states = {w: "mine" if w in known else "shared" if w in analyzed else "new" for w in words}
         return render_template("assignment.html", assignment=assignment, journal=journal, parts=parts,
-                               is_word=is_word, states=states)
+                               is_word=is_word, states=states, explanations=short_explanations(words))
 
     @app.post("/feladat/<int:assignment_id>/szo")
     @require_role("student")
@@ -832,6 +863,59 @@ def create_app(test_config=None):
 
 def is_word(value):
     return bool(re.fullmatch(HEBREW_WORD, value)) and bool(re.search(r"[\u05d0-\u05ea\u05f0-\u05f2]", value))
+
+
+def source_words(text):
+    return {word for word in re.findall(HEBREW_WORD, text) if is_word(word)}
+
+
+def short_explanations(words):
+    result = {}
+    words = sorted(words)
+    for start in range(0, len(words), 500):
+        for entry in ShortExplanation.query.filter(ShortExplanation.word.in_(words[start:start + 500])):
+            result[entry.word] = entry.explanation
+    return result
+
+
+def save_short_explanations(words, api_key, model):
+    missing = sorted(set(words) - short_explanations(words).keys())
+    count = 0
+    for start in range(0, len(missing), 40):
+        batch = missing[start:start + 40]
+        explanations = generate_short_explanations(batch, api_key, model)
+        statement = sqlite_insert(ShortExplanation).values([
+            {"word": word, "explanation": explanations[word]} for word in batch
+        ]).on_conflict_do_nothing(index_elements=["word"])
+        result = db.session.execute(statement)
+        db.session.commit()
+        count += result.rowcount
+    return count
+
+
+def generate_short_explanations(words, api_key, model):
+    response = requests.post(
+        "https://api.openai.com/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={"model": model, "response_format": {"type": "json_object"},
+              "messages": [
+                  {"role": "system", "content": "Adj minden megadott héber szóhoz rövid magyar jelentést, kontextus nélkül a többértelműséget is jelezve. JSON objektumot adj explanations tömbbel; minden elem pontosan word és explanation szöveges mezőt tartalmazzon. Minden bemeneti szó pontosan egyszer szerepeljen, változatlanul."},
+                  {"role": "user", "content": json.dumps(words, ensure_ascii=False)},
+              ]},
+        timeout=30,
+    )
+    response.raise_for_status()
+    items = json.loads(response.json()["choices"][0]["message"]["content"])["explanations"]
+    if not isinstance(items, list) or len(items) != len(words):
+        raise ValueError("Hiányos AI-válasz")
+    result = {}
+    for item in items:
+        word, explanation = item["word"], item["explanation"]
+        if (not isinstance(word, str) or word not in words or word in result
+                or not isinstance(explanation, str) or not explanation.strip() or len(explanation.strip()) > 500):
+            raise ValueError("Érvénytelen AI-válasz")
+        result[word] = explanation.strip()
+    return result
 
 
 def generate_analysis(word, api_key, model):

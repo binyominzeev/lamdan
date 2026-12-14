@@ -47,7 +47,7 @@ Az értesítés külső böngészős push szolgáltatáson keresztül érkezik; 
 1. A tanár létrehoz egy tanulót, és a **csak ekkor látható**, 7 napig érvényes meghívókódot vagy QR-kódot biztonságosan átadja. Szükség esetén új meghívó kérhető; ez érvényteleníti az előzőt. Az új meghívóval meglévő fiók jelszava is megváltoztatható.
 2. A tanuló a QR-t vagy linket megnyitva, illetve a belépőoldalon a kódot megadva jelszót választ, és belép. A meghívó egyszer használható.
 3. A tanár forrást hoz létre és kiosztja egy tanulónak vagy csoportnak. A kiosztás az aktuális tagokra vonatkozik; később csatlakozókat külön kell kiosztani. Egy tanuló ugyanazt a forrást egyszer kapja meg.
-4. A tanuló a feladatban héber szavakra kattint, majd szótári szintet jelöl, fordítást és naplót ment. A szintváltozások előzményként megmaradnak. A szövegben a szavak színkódoltak: zöld (folytonos alá­húzás) = már a saját szótáradban van, sárga (szaggatott) = valaki más kérésére már készült mentett elemzés, jelöletlen = még nincs elemzés. A tanár a tanuló nevére kattintva látja az eredményt, a csoport nevére kattintva a jelenlegi tagok összesítését. Kiosztáskor automatikus értesítés érkezik; a tanár külön üzenetet is küldhet.
+4. A tanuló a feladatban a héber szóra mutatva, telefonon megérintve látja a rövid jelentést. Egérkattintásra, billentyűzetes aktiválásra, hosszú érintésre vagy a **Bővebben** gombbal nyílik meg a részletes elemzés. Ott szótári szintet jelölhet, a feladatban fordítást és naplót menthet. A szintváltozások előzményként megmaradnak. A szövegben a szavak színkódoltak: zöld (folytonos alá­húzás) = már a saját szótáradban van, sárga (szaggatott) = valaki más kérésére már készült mentett elemzés, jelöletlen = még nincs elemzés. A tanár a tanuló nevére kattintva látja az eredményt, a csoport nevére kattintva a jelenlegi tagok összesítését. Kiosztáskor automatikus értesítés érkezik; a tanár külön üzenetet is küldhet.
 5. A tanár a **Szóelemzések** oldalon ellenőrizheti, javíthatja vagy AI nélkül kézzel létrehozhatja az elemzéseket. Az elemzések közös gyorsítótárban vannak: minden tanár láthatja és módosíthatja őket, és minden tanuló az aktuális változatot látja.
 
 A tanári kezdőlap **Tanulók** listájában feladatonként pipa jelzi, hogy van-e mentett fordítás, megértés vagy kérdés; a vonás a még ki nem töltött mezőt jelöli. A mező fölé mutatva vagy arra billentyűzettel lépve a mentett szöveg előnézete is megjelenik. A bejegyzések és az önértékelés a tanuló nevére kattintva, a részletes haladási riportban olvashatók.
@@ -61,7 +61,16 @@ OPENAI_API_KEY=a-saját-kulcsod
 OPENAI_MODEL=gpt-4o-mini
 ```
 
-Indítsd újra az alkalmazást. Csak az addig ismeretlen, kiválasztott héber szó kerül az OpenAI API-hoz, a teljes forrás és személyes adatok nem. A szolgáltatás díjköteles lehet; használata az üzemeltető adatkezelési döntése. A szó kontextus nélkül kerül elemzésre, ezért a fordítás többértelmű és téves lehet. A rendszer eltárolja és újrahasználja az eredményt; a tanári ellenőrzésig azt jelöli. Kulcs nélkül nem talál ki választ: a tanár kézzel rögzíthet elemzést.
+Frissítéskor először hozd létre az új táblát, majd a korábbi források hiányzó rövid magyarázatait:
+
+```bash
+.venv/bin/flask --app app:create_app init-db
+.venv/bin/flask --app app:create_app backfill-short-explanations
+```
+
+Indítsd újra az alkalmazást. Új forrás mentésekor az addig ismeretlen héber szavak csoportokban kerülnek az OpenAI API-hoz; a teljes szöveget és a felhasználó adatait a rendszer nem küldi el. Maguk a szavak azonban tartalmazhatnak érzékeny adatot, és egy csoport több, ugyanabban a forrásban szereplő szót is tartalmazhat. A részletes elemzés továbbra is csak kérésre készül, egyetlen szóból. A szolgáltatás díjköteles lehet; használata az üzemeltető adatkezelési döntése. A szavak kontextus nélkül kerülnek elemzésre, ezért a jelentés többértelmű és téves lehet. A rövid és részletes magyarázatok külön közös gyorsítótárba kerülnek; a rövid magyarázatokat a tanári ellenőrzés nem módosítja. Kulcs vagy elérhető AI nélkül a forrás menthető, de a hiányzó rövid magyarázatok nem készülnek el. A tanár erről figyelmeztetést kap; a fenti második parancs később pótolja a hiányzókat, és megszakítás után újra futtatható.
+
+A forrás mentése megvárja az AI-feldolgozást, amely több csoportnál hosszabb ideig tarthat. A kiszolgáló és a fordított proxy időkorlátját ehhez kell igazítani; időtúllépés esetén a már mentett forrás és az elkészült csoportok megmaradnak, a hiányzók a fenti paranccsal pótolhatók.
 
 ## Biztonság és üzemeltetés
 

@@ -11,9 +11,9 @@ from PIL import Image
 from pywebpush import WebPushException
 from werkzeug.security import generate_password_hash
 
-from app import (Analysis, Assignment, Group, Journal, Membership, Message, Source,
+from app import (Analysis, Assignment, Group, Journal, Membership, Message, ShortExplanation, Source,
                  PushSubscription, User, Vocabulary, VocabularyEvent, create_app, db, digest,
-                 encode_key, now)
+                 encode_key, generate_short_explanations, now)
 
 
 @pytest.fixture
@@ -271,6 +271,84 @@ def test_ai_failure_is_visible_without_saving(application, client, monkeypatch):
     with application.app_context():
         assert Analysis.query.count() == 0
         assert Vocabulary.query.count() == 0
+
+
+def test_short_explanations_are_batched_cached_and_rendered(application, client, monkeypatch):
+    calls = []
+
+    def fake_short(words, key, model):
+        calls.append(words)
+        return {word: f"jelentés <{word}>" for word in words}
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    application.config["OPENAI_API_KEY"] = "test-key"
+    login(client, "tanar", "teacher-password")
+    response = post(client, "/tanar/forras", {"title": "Első", "text": "שלום עולם שלום"}, follow=True)
+    assert "rövid magyarázatokat mentettük" in response.get_data(as_text=True)
+    post(client, "/tanar/forras", {"title": "Második", "text": "שלום אור"})
+    assert calls == [["עולם", "שלום"], ["אור"]]
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        source = Source.query.filter_by(title="Első").one()
+        student = User(name="Diák", username="diak", role="student", teacher_id=teacher.id,
+                       password_hash=generate_password_hash("student-password"))
+        db.session.add(student)
+        db.session.flush()
+        assignment = Assignment(source_id=source.id, student_id=student.id)
+        db.session.add(assignment)
+        db.session.commit()
+        source_id, assignment_id = source.id, assignment.id
+        assert ShortExplanation.query.count() == 3
+        assert Analysis.query.count() == 0
+    page = client.get(f"/tanar/forras/{source_id}").get_data(as_text=True)
+    assert 'data-explanation="jelentés &lt;שלום&gt;"' in page
+    post(client, "/kilepes")
+    login(client, "diak", "student-password")
+    page = client.get(f"/feladat/{assignment_id}").get_data(as_text=True)
+    assert 'data-explanation="jelentés &lt;שלום&gt;"' in page
+    assert calls == [["עולם", "שלום"], ["אור"]]
+
+
+def test_short_explanation_backfill_resumes_after_failure(application, client, monkeypatch):
+    application.config["OPENAI_API_KEY"] = "test-key"
+    words = [chr(0x05d0 + i // 22) + chr(0x05d0 + i % 22) for i in range(41)]
+    calls = []
+
+    def fake_short(batch, key, model):
+        calls.append(batch)
+        if len(calls) == 2:
+            raise requests.Timeout()
+        return {word: "jelentés" for word in batch}
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    login(client, "tanar", "teacher-password")
+    response = post(client, "/tanar/forras", {"title": "Forrás", "text": " ".join(words)}, follow=True)
+    assert "nem készült el minden rövid magyarázat" in response.get_data(as_text=True)
+    with application.app_context():
+        assert Source.query.count() == 1
+        assert ShortExplanation.query.count() == 40
+    result = application.test_cli_runner().invoke(args=["backfill-short-explanations"])
+    assert result.exit_code == 0
+    assert "Új rövid magyarázatok: 1." in result.output
+    assert calls[1] == calls[2]
+    with application.app_context():
+        assert ShortExplanation.query.count() == 41
+
+
+def test_short_explanation_rejects_incomplete_or_duplicate_ai_response(monkeypatch):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps({"explanations": [
+                {"word": "שלום", "explanation": "béke"},
+                {"word": "שלום", "explanation": "üdv"},
+            ]})}}]}
+
+    monkeypatch.setattr("app.requests.post", lambda *args, **kwargs: Response())
+    with pytest.raises(ValueError):
+        generate_short_explanations(["שלום", "עולם"], "key", "model")
 
 
 def test_new_invite_revokes_existing_sessions(application, client):
