@@ -302,11 +302,13 @@ def test_short_explanations_are_batched_cached_and_rendered(application, client,
         assert Analysis.query.count() == 0
     page = client.get(f"/tanar/forras/{source_id}").get_data(as_text=True)
     assert 'role="tooltip" lang="hu">jelentés</span>' in page
+    assert 'aria-label="Tovább a részletes elemzéshez">→</button>' in page
     assert 'title="Még nincs elemzés"' not in page
     post(client, "/kilepes")
     login(client, "diak", "student-password")
     page = client.get(f"/feladat/{assignment_id}").get_data(as_text=True)
     assert 'role="tooltip" lang="hu">jelentés</span>' in page
+    assert 'aria-label="Tovább a részletes elemzéshez">→</button>' in page
     assert 'title="Még nincs elemzés"' not in page
     assert calls == [["עולם", "שלום"], ["אור"]]
 
