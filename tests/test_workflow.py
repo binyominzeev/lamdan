@@ -403,8 +403,7 @@ def test_short_explanation_rejects_non_single_word_ai_response(monkeypatch, tran
             ]})}}]}
 
     monkeypatch.setattr("app.requests.post", lambda *args, **kwargs: Response())
-    with pytest.raises(ValueError):
-        generate_short_explanations(["שלום"], "key", "model")
+    assert generate_short_explanations(["שלום"], "key", "model") == {}
 
 
 def test_short_explanation_rejects_incomplete_or_duplicate_ai_response(monkeypatch):
@@ -419,8 +418,178 @@ def test_short_explanation_rejects_incomplete_or_duplicate_ai_response(monkeypat
             ]})}}]}
 
     monkeypatch.setattr("app.requests.post", lambda *args, **kwargs: Response())
-    with pytest.raises(ValueError):
-        generate_short_explanations(["שלום", "עולם"], "key", "model")
+    assert generate_short_explanations(["שלום", "עולם"], "key", "model") == {}
+
+
+@pytest.mark.parametrize("payload", [
+    {"translations": [{"id": 0, "translation": "„be\u0301ke”"}, {"id": 1, "translation": "világ."}]},
+    {"translations": {"0": "béke", "1": "világ"}},
+    {"explanations": [{"word": "שלום", "explanation": "béke"}, {"word": "עולם", "explanation": "világ"}]},
+    {"שלום": "béke", "עולם": "világ"},
+])
+def test_short_explanation_accepts_identifiable_response_shapes(monkeypatch, payload):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+    def fake_post(url, **kwargs):
+        assert json.loads(kwargs["json"]["messages"][1]["content"]) == [
+            {"id": 0, "word": "שלום"}, {"id": 1, "word": "עולם"},
+        ]
+        return Response()
+
+    monkeypatch.setattr("app.requests.post", fake_post)
+    assert generate_short_explanations(["שלום", "עולם"], "key", "model") == {
+        "שלום": "béke", "עולם": "világ",
+    }
+
+
+def test_short_explanation_retries_only_invalid_entries_and_keeps_progress(application, monkeypatch):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add(Source(teacher_id=teacher.id, title="Szöveg", text="שלום עולם אור"))
+        db.session.commit()
+    application.config["OPENAI_API_KEY"] = "test-key"
+    calls = []
+    allow_last = False
+
+    def fake_short(words, key, model):
+        calls.append(words)
+        return {word: "béke" for word in words if word != "שלום" or allow_last}
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    runner = application.test_cli_runner()
+    result = runner.invoke(args=["backfill-short-explanations"])
+    assert result.exit_code != 0
+    assert "Elkészült: 2, hiányzik: 1." in result.output
+    assert calls == [["אור", "עולם", "שלום"], ["שלום"], ["שלום"]]
+    with application.app_context():
+        assert ShortExplanation.query.count() == 2
+    allow_last = True
+    result = runner.invoke(args=["backfill-short-explanations"])
+    assert result.exit_code == 0
+    assert calls[-1] == ["שלום"]
+    with application.app_context():
+        assert ShortExplanation.query.count() == 3
+
+
+def test_backfill_recovers_from_missing_response_fields(application, monkeypatch):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add(Source(teacher_id=teacher.id, title="Szöveg", text="שלום עולם אור"))
+        db.session.commit()
+    application.config["OPENAI_API_KEY"] = "test-key"
+    calls = []
+
+    class Response:
+        def __init__(self, content):
+            self.content = content
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps(self.content)}}]}
+
+    def fake_post(url, **kwargs):
+        words = json.loads(kwargs["json"]["messages"][1]["content"])
+        calls.append([item["word"] for item in words])
+        items = [{"id": item["id"], "translation": "béke"} for item in words]
+        if len(calls) == 1:
+            items[1].pop("translation")
+        return Response({"translations": items})
+
+    monkeypatch.setattr("app.requests.post", fake_post)
+    result = application.test_cli_runner().invoke(args=["backfill-short-explanations"])
+    assert result.exit_code == 0
+    assert calls == [["אור", "עולם", "שלום"], ["עולם"]]
+    with application.app_context():
+        assert ShortExplanation.query.count() == 3
+
+
+def test_backfill_continues_after_unresolved_word_in_earlier_batch(application, monkeypatch):
+    words = [chr(0x05d0 + i // 22) + chr(0x05d0 + i % 22) for i in range(41)]
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add(Source(teacher_id=teacher.id, title="Szöveg", text=" ".join(words)))
+        db.session.commit()
+    application.config["OPENAI_API_KEY"] = "test-key"
+
+    def fake_short(batch, key, model):
+        return {word: "jelentés" for word in batch if word != words[0]}
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    result = application.test_cli_runner().invoke(args=["backfill-short-explanations"])
+    assert result.exit_code != 0
+    assert "Elkészült: 40, hiányzik: 1." in result.output
+    with application.app_context():
+        assert ShortExplanation.query.count() == 40
+        assert db.session.get(ShortExplanation, words[-1]) is not None
+
+
+def test_backfill_limits_retries_for_invalid_answers(application, monkeypatch):
+    words = [chr(0x05d0 + i // 22) + chr(0x05d0 + i % 22) for i in range(40)]
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add(Source(teacher_id=teacher.id, title="Szöveg", text=" ".join(words)))
+        db.session.commit()
+    application.config["OPENAI_API_KEY"] = "test-key"
+    calls = []
+
+    def fake_short(batch, key, model):
+        calls.append(batch)
+        return {}
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    result = application.test_cli_runner().invoke(args=["backfill-short-explanations"])
+    assert result.exit_code != 0
+    assert "Elkészült: 0, hiányzik: 40." in result.output
+    assert len(calls) == 12
+
+
+def test_backfill_reports_http_status(application, monkeypatch):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add(Source(teacher_id=teacher.id, title="Szöveg", text="שלום"))
+        db.session.commit()
+    application.config["OPENAI_API_KEY"] = "test-key"
+
+    def fake_short(words, key, model):
+        response = requests.Response()
+        response.status_code = 429
+        raise requests.HTTPError(response=response)
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    result = application.test_cli_runner().invoke(args=["backfill-short-explanations"])
+    assert result.exit_code != 0
+    assert "HTTP 429" in result.output
+
+
+def test_short_explanation_reports_repeated_malformed_response(application, monkeypatch):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add(Source(teacher_id=teacher.id, title="Szöveg", text="שלום עולם"))
+        db.session.commit()
+    application.config["OPENAI_API_KEY"] = "test-key"
+    calls = []
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            calls.append(1)
+            return {"choices": [{"message": {"content": '{"unexpected": []}'}}]}
+
+    monkeypatch.setattr("app.requests.post", lambda *args, **kwargs: Response())
+    result = application.test_cli_runner().invoke(args=["backfill-short-explanations"])
+    assert result.exit_code != 0
+    assert "Elkészült: 0, hiányzik: 2." in result.output
+    assert "hiányzik a fordítások listája" in result.output
+    assert len(calls) == 2
 
 
 def test_new_invite_revokes_existing_sessions(application, client):

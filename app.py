@@ -6,6 +6,8 @@ import json
 import os
 import re
 import secrets
+import unicodedata
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
@@ -341,9 +343,25 @@ def create_app(test_config=None):
             words.update(source_words(source.text))
         try:
             count = save_short_explanations(words, app.config["OPENAI_API_KEY"], app.config["OPENAI_MODEL"])
-        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+        except ShortExplanationIncomplete as exc:
+            app.logger.warning("Rövid fordítások feldolgozása hiányos: %s", exc.reason)
+            raise click.ClickException(
+                f"Elkészült: {exc.saved}, hiányzik: {exc.remaining}. {exc.reason} "
+                "A parancs újraindítható; az elkészült fordítások megmaradnak."
+            ) from exc
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else "ismeretlen"
+            app.logger.warning("Rövid fordítások AI-kérése sikertelen: HTTP %s", status)
+            raise click.ClickException(
+                f"Az AI-szolgáltatás elutasította a kérést (HTTP {status}). "
+                "A már elkészült fordítások megmaradnak."
+            ) from exc
+        except requests.RequestException as exc:
             app.logger.warning("Rövid magyarázatok készítése sikertelen: %s", type(exc).__name__)
-            raise click.ClickException("A feldolgozás megszakadt; a parancs újraindítható.") from exc
+            raise click.ClickException(
+                "Az AI-szolgáltatás nem érhető el. "
+                "A már elkészült fordítások megmaradnak; a parancs újraindítható."
+            ) from exc
         click.echo(f"Elkészült rövid fordítások: {count}.")
 
     @app.cli.command("create-teacher")
@@ -532,7 +550,10 @@ def create_app(test_config=None):
         else:
             try:
                 save_short_explanations(words, app.config["OPENAI_API_KEY"], app.config["OPENAI_MODEL"])
-            except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+            except ShortExplanationIncomplete as exc:
+                app.logger.warning("Rövid fordítások feldolgozása hiányos: %s", exc.reason)
+                flash(f"A forrást mentettük, de {exc.remaining} szó rövid fordítása hiányzik. Az üzemeltető újraindíthatja a feldolgozást.", "error")
+            except requests.RequestException as exc:
                 app.logger.warning("Rövid magyarázatok készítése sikertelen: %s", type(exc).__name__)
                 flash("A forrást mentettük, de nem készült el minden rövid magyarázat. Az üzemeltető újraindíthatja a feldolgozást.", "error")
             else:
@@ -884,23 +905,66 @@ def is_short_translation(value):
         re.fullmatch(r"[a-záéíóöőúüű]+(?:[-‑][a-záéíóöőúüű]+)*", value, re.IGNORECASE))
 
 
+class ShortExplanationResponseError(ValueError):
+    pass
+
+
+class ShortExplanationIncomplete(ValueError):
+    def __init__(self, saved, remaining, reason):
+        self.saved = saved
+        self.remaining = remaining
+        self.reason = reason
+        super().__init__(reason)
+
+
 def save_short_explanations(words, api_key, model):
     stored = stored_short_explanations(words)
     missing = sorted(word for word in set(words) if not is_short_translation(stored.get(word)))
     count = 0
+    default_reason = "Az AI nem adott minden szóhoz érvényes egyszavas fordítást."
+    reason = default_reason
+    malformed = 0
+    stop = False
     for start in range(0, len(missing), 40):
         batch = missing[start:start + 40]
-        explanations = generate_short_explanations(batch, api_key, model)
-        for word in batch:
-            statement = sqlite_insert(ShortExplanation).values(word=word, explanation=explanations[word])
-            if word in stored:
-                statement = statement.on_conflict_do_update(
-                    index_elements=["word"], set_={"explanation": statement.excluded.explanation},
-                    where=ShortExplanation.explanation == stored[word])
-            else:
-                statement = statement.on_conflict_do_nothing(index_elements=["word"])
-            count += db.session.execute(statement).rowcount
-        db.session.commit()
+        queue = deque([(batch, 0)])
+        attempts = 0
+        while queue and attempts < 12:
+            group, retries = queue.popleft()
+            attempts += 1
+            try:
+                explanations = generate_short_explanations(group, api_key, model)
+                malformed = 0
+                reason = default_reason
+            except ShortExplanationResponseError as exc:
+                explanations = {}
+                reason = str(exc)
+                malformed += 1
+                if malformed >= 2:
+                    stop = True
+                    break
+            for word, explanation in explanations.items():
+                statement = sqlite_insert(ShortExplanation).values(word=word, explanation=explanation)
+                if word in stored:
+                    statement = statement.on_conflict_do_update(
+                        index_elements=["word"], set_={"explanation": statement.excluded.explanation},
+                        where=ShortExplanation.explanation == stored[word])
+                else:
+                    statement = statement.on_conflict_do_nothing(index_elements=["word"])
+                count += db.session.execute(statement).rowcount
+            db.session.commit()
+            remaining = [word for word in group if word not in explanations]
+            if len(remaining) == 1:
+                if len(group) > 1 or retries < 1:
+                    queue.append((remaining, retries + 1 if len(group) == 1 else 0))
+            elif remaining:
+                midpoint = len(remaining) // 2
+                queue.extend([(remaining[:midpoint], 0), (remaining[midpoint:], 0)])
+        if stop:
+            break
+    remaining = len(set(missing) - short_explanations(missing).keys())
+    if remaining:
+        raise ShortExplanationIncomplete(count, remaining, reason)
     return count
 
 
@@ -910,22 +974,56 @@ def generate_short_explanations(words, api_key, model):
         headers={"Authorization": f"Bearer {api_key}"},
         json={"model": model, "response_format": {"type": "json_object"},
               "messages": [
-                  {"role": "system", "content": "Minden megadott héber szóhoz adj pontosan egyetlen magyar szóból álló legvalószínűbb fordítást, írásjelek és magyarázat nélkül. JSON objektumot adj explanations tömbbel; minden elem pontosan word és explanation szöveges mezőt tartalmazzon. Minden bemeneti szó pontosan egyszer szerepeljen, változatlanul."},
-                  {"role": "user", "content": json.dumps(words, ensure_ascii=False)},
+                  {"role": "system", "content": "Minden bemeneti héber szóhoz adj egyetlen magyar szóból álló legvalószínűbb fordítást, magyarázat nélkül. Kizárólag JSON objektumot adj: {\"translations\":[{\"id\":0,\"translation\":\"példa\"}]}. Minden bemeneti id pontosan egyszer szerepeljen, változatlan egész számként."},
+                  {"role": "user", "content": json.dumps(
+                      [{"id": index, "word": word} for index, word in enumerate(words)], ensure_ascii=False)},
               ]},
         timeout=30,
     )
     response.raise_for_status()
-    items = json.loads(response.json()["choices"][0]["message"]["content"])["explanations"]
-    if not isinstance(items, list) or len(items) != len(words):
-        raise ValueError("Hiányos AI-válasz")
+    try:
+        data = json.loads(response.json()["choices"][0]["message"]["content"])
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise ShortExplanationResponseError("Az AI válasza nem tartalmaz feldolgozható JSON-t.") from exc
+    if not isinstance(data, dict):
+        raise ShortExplanationResponseError("Az AI válasza nem JSON objektum.")
+    items = data.get("translations", data.get("explanations"))
+    if items is None and any(word in data for word in words):
+        items = data
+    if isinstance(items, dict):
+        items = [
+            {"id": key, "translation": value} if key.isascii() and key.isdigit()
+            else {"word": key, "translation": value}
+            for key, value in items.items()
+        ]
+    if not isinstance(items, list):
+        raise ShortExplanationResponseError("Az AI válaszából hiányzik a fordítások listája.")
     result = {}
+    seen = set()
     for item in items:
-        word, explanation = item["word"], item["explanation"]
-        if (not isinstance(word, str) or word not in words or word in result
-                or not isinstance(explanation, str) or not is_short_translation(explanation.strip())):
-            raise ValueError("Érvénytelen AI-válasz")
-        result[word] = explanation.strip()
+        if not isinstance(item, dict):
+            continue
+        index = item.get("id")
+        if isinstance(index, str) and index.isascii() and index.isdigit() and len(index) <= 6:
+            index = int(index)
+        if type(index) is int and 0 <= index < len(words):
+            word = words[index]
+            if "word" in item and item["word"] != word:
+                continue
+        elif isinstance(item.get("word"), str) and item["word"] in words:
+            word = item["word"]
+        else:
+            continue
+        if word in seen:
+            result.pop(word, None)
+            continue
+        seen.add(word)
+        explanation = item.get("translation", item.get("explanation"))
+        if not isinstance(explanation, str):
+            continue
+        explanation = unicodedata.normalize("NFC", explanation.strip().strip("\"'„“”«»()[]{}.,;:!?…").strip())
+        if is_short_translation(explanation):
+            result[word] = explanation
     return result
 
 
