@@ -1,12 +1,13 @@
 {% extends "base.html" %}
+{% from "_word_preview.html" import source_word with context %}
 {% block title %}{{ assignment.source.title }}{% endblock %}
 {% block content %}
 <a class="back" href="{{ url_for('student_dashboard') }}">← Vissza a tanulótérbe</a>
 <div class="page-heading"><div><span class="eyebrow">FORRÁSFELDOLGOZÁS</span><h1>{{ assignment.source.title }}</h1><p>Olvasd el a szavak magyarázatát, majd rögzítsd a gondolataidat.</p></div></div>
 {% if assignment.instructions %}<div class="notice"><strong>Tanári útmutató</strong><br>{{ assignment.instructions }}</div>{% endif %}
 <div class="grid assignment-grid"><section class="card"><span class="eyebrow">A FORRÁSSZÖVEG</span><h2>Olvasd el figyelmesen.</h2><p class="muted">Mutass egy szóra vagy érintsd meg a rövid jelentésért. Kattintással, illetve hosszan érintve megnyílik a részletes elemzés.</p>
-<div class="source-text" dir="rtl" lang="he">{% for part in parts %}{% if is_word(part) %}<form method="post" action="{{ url_for('word_analysis', assignment_id=assignment.id) }}" class="word-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="word" value="{{ part }}"><button class="hebrew-word word-{{ states[part] }}" lang="he" data-explanation="{{ explanations.get(part, 'Rövid magyarázat még nem érhető el.') }}" aria-label="{{ part }} · {{ {'mine': 'Már a szótáradban van', 'shared': 'Van mentett elemzés', 'new': 'Még nincs elemzés'}[states[part]] }}">{{ part }}</button></form>{% else %}{{ part }}{% endif %}{% endfor %}</div>
-{% include "_word_preview.html" %}
+<div class="source-text" dir="rtl" lang="he">{% for part in parts %}{% if is_word(part) %}{{ source_word(part, url_for('word_analysis', assignment_id=assignment.id), states[part], explanations.get(part, 'Rövid fordítás még nem érhető el.'), loop.index) }}{% else %}{{ part }}{% endif %}{% endfor %}</div>
+<script src="{{ url_for('static', filename='word-preview.js') }}" defer></script>
 <ul class="legend small" aria-label="Jelmagyarázat"><li><span class="hebrew-word word-mine" lang="he">א</span> a szótáradban van</li><li><span class="hebrew-word word-shared" lang="he">א</span> van mentett elemzés</li><li><span class="hebrew-word word-new" lang="he">א</span> még nincs elemzés</li></ul>
 <p class="small muted">Az AI által készített elemzések tévedhetnek. Keresd a tanár által ellenőrzött jelölést.</p></section>
 <section class="card"><span class="eyebrow">SAJÁT GONDOLATOK</span><h2>Tanulási napló</h2><p class="muted">A bejegyzésedet te és a tanárod láthatjátok.</p>

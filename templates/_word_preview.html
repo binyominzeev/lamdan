@@ -1,5 +1,3 @@
-<div id="word-preview" class="word-preview" hidden>
-  <span id="word-preview-text" lang="hu" dir="auto"></span>
-  <button type="button" class="word-preview-more">Bővebben →</button>
-</div>
-<script src="{{ url_for('static', filename='word-preview.js') }}" defer></script>
+{% macro source_word(part, action, state, explanation, index) -%}
+<form method="post" action="{{ action }}" class="word-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="word" value="{{ part }}"><button class="hebrew-word word-{{ state }}" lang="he" aria-describedby="word-preview-{{ index }}">{{ part }}</button><span class="word-preview" dir="ltr"><span id="word-preview-{{ index }}" class="word-preview-text" role="tooltip" lang="hu">{{ explanation }}</span><button type="submit" class="word-preview-more">Bővebben →</button></span></form>
+{%- endmacro %}

@@ -278,7 +278,7 @@ def test_short_explanations_are_batched_cached_and_rendered(application, client,
 
     def fake_short(words, key, model):
         calls.append(words)
-        return {word: f"jelentés <{word}>" for word in words}
+        return {word: "jelentés" for word in words}
 
     monkeypatch.setattr("app.generate_short_explanations", fake_short)
     application.config["OPENAI_API_KEY"] = "test-key"
@@ -301,11 +301,13 @@ def test_short_explanations_are_batched_cached_and_rendered(application, client,
         assert ShortExplanation.query.count() == 3
         assert Analysis.query.count() == 0
     page = client.get(f"/tanar/forras/{source_id}").get_data(as_text=True)
-    assert 'data-explanation="jelentés &lt;שלום&gt;"' in page
+    assert 'role="tooltip" lang="hu">jelentés</span>' in page
+    assert 'title="Még nincs elemzés"' not in page
     post(client, "/kilepes")
     login(client, "diak", "student-password")
     page = client.get(f"/feladat/{assignment_id}").get_data(as_text=True)
-    assert 'data-explanation="jelentés &lt;שלום&gt;"' in page
+    assert 'role="tooltip" lang="hu">jelentés</span>' in page
+    assert 'title="Még nincs elemzés"' not in page
     assert calls == [["עולם", "שלום"], ["אור"]]
 
 
@@ -329,10 +331,80 @@ def test_short_explanation_backfill_resumes_after_failure(application, client, m
         assert ShortExplanation.query.count() == 40
     result = application.test_cli_runner().invoke(args=["backfill-short-explanations"])
     assert result.exit_code == 0
-    assert "Új rövid magyarázatok: 1." in result.output
+    assert "Elkészült rövid fordítások: 1." in result.output
     assert calls[1] == calls[2]
     with application.app_context():
         assert ShortExplanation.query.count() == 41
+
+
+def test_backfill_replaces_only_non_single_word_translations(application, client, monkeypatch):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add_all([
+            Source(teacher_id=teacher.id, title="Szöveg", text="שלום עולם אור"),
+            ShortExplanation(word="שלום", explanation="béke vagy üdvözlés"),
+            ShortExplanation(word="עולם", explanation="világ"),
+        ])
+        db.session.commit()
+        source_id = Source.query.one().id
+    login(client, "tanar", "teacher-password")
+    page = client.get(f"/tanar/forras/{source_id}").get_data(as_text=True)
+    assert "béke vagy üdvözlés" not in page
+    assert "Rövid fordítás még nem érhető el." in page
+    assert 'role="tooltip" lang="hu">világ</span>' in page
+    application.config["OPENAI_API_KEY"] = "test-key"
+    calls = []
+
+    def fake_short(words, key, model):
+        calls.append(words)
+        return {word: "béke" for word in words}
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    runner = application.test_cli_runner()
+    assert runner.invoke(args=["backfill-short-explanations"]).exit_code == 0
+    assert calls == [["אור", "שלום"]]
+    with application.app_context():
+        assert db.session.get(ShortExplanation, "שלום").explanation == "béke"
+        assert db.session.get(ShortExplanation, "עולם").explanation == "világ"
+    assert runner.invoke(args=["backfill-short-explanations"]).exit_code == 0
+    assert len(calls) == 1
+
+
+def test_backfill_does_not_overwrite_concurrent_translation(application, monkeypatch):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        db.session.add_all([
+            Source(teacher_id=teacher.id, title="Szöveg", text="שלום"),
+            ShortExplanation(word="שלום", explanation="béke vagy üdvözlés"),
+        ])
+        db.session.commit()
+    application.config["OPENAI_API_KEY"] = "test-key"
+
+    def fake_short(words, key, model):
+        db.session.get(ShortExplanation, "שלום").explanation = "üdv"
+        db.session.commit()
+        return {"שלום": "béke"}
+
+    monkeypatch.setattr("app.generate_short_explanations", fake_short)
+    assert application.test_cli_runner().invoke(args=["backfill-short-explanations"]).exit_code == 0
+    with application.app_context():
+        assert db.session.get(ShortExplanation, "שלום").explanation == "üdv"
+
+
+@pytest.mark.parametrize("translation", ["béke vagy üdv", "béke, üdv", "שלום", ""])
+def test_short_explanation_rejects_non_single_word_ai_response(monkeypatch, translation):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps({"explanations": [
+                {"word": "שלום", "explanation": translation},
+            ]})}}]}
+
+    monkeypatch.setattr("app.requests.post", lambda *args, **kwargs: Response())
+    with pytest.raises(ValueError):
+        generate_short_explanations(["שלום"], "key", "model")
 
 
 def test_short_explanation_rejects_incomplete_or_duplicate_ai_response(monkeypatch):

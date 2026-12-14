@@ -344,7 +344,7 @@ def create_app(test_config=None):
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
             app.logger.warning("Rövid magyarázatok készítése sikertelen: %s", type(exc).__name__)
             raise click.ClickException("A feldolgozás megszakadt; a parancs újraindítható.") from exc
-        click.echo(f"Új rövid magyarázatok: {count}.")
+        click.echo(f"Elkészült rövid fordítások: {count}.")
 
     @app.cli.command("create-teacher")
     @click.option("--username", prompt="Felhasználónév")
@@ -637,13 +637,9 @@ def create_app(test_config=None):
         entries = {}
         for start in range(0, len(words), 500):
             entries.update({e.word: e for e in Analysis.query.filter(Analysis.word.in_(words[start:start + 500]))})
-        counts = dict(db.session.query(Vocabulary.analysis_id, db.func.count(Vocabulary.id))
-                      .join(User, User.id == Vocabulary.student_id).filter(User.teacher_id == teacher.id)
-                      .group_by(Vocabulary.analysis_id))
         states = {w: ("reviewed" if entries[w].reviewed else "shared") if w in entries else "new" for w in words}
-        users = {w: counts.get(entries[w].id, 0) for w in words if w in entries}
         return render_template("teacher_source.html", source=source, parts=parts, is_word=is_word,
-                               states=states, users=users, explanations=short_explanations(words))
+                               states=states, explanations=short_explanations(words))
 
     @app.post("/tanar/forras/<int:source_id>/szo")
     @require_role("teacher")
@@ -869,7 +865,7 @@ def source_words(text):
     return {word for word in re.findall(HEBREW_WORD, text) if is_word(word)}
 
 
-def short_explanations(words):
+def stored_short_explanations(words):
     result = {}
     words = sorted(words)
     for start in range(0, len(words), 500):
@@ -878,18 +874,33 @@ def short_explanations(words):
     return result
 
 
+def short_explanations(words):
+    return {word: value for word, value in stored_short_explanations(words).items()
+            if is_short_translation(value)}
+
+
+def is_short_translation(value):
+    return isinstance(value, str) and len(value) <= 100 and bool(
+        re.fullmatch(r"[a-záéíóöőúüű]+(?:[-‑][a-záéíóöőúüű]+)*", value, re.IGNORECASE))
+
+
 def save_short_explanations(words, api_key, model):
-    missing = sorted(set(words) - short_explanations(words).keys())
+    stored = stored_short_explanations(words)
+    missing = sorted(word for word in set(words) if not is_short_translation(stored.get(word)))
     count = 0
     for start in range(0, len(missing), 40):
         batch = missing[start:start + 40]
         explanations = generate_short_explanations(batch, api_key, model)
-        statement = sqlite_insert(ShortExplanation).values([
-            {"word": word, "explanation": explanations[word]} for word in batch
-        ]).on_conflict_do_nothing(index_elements=["word"])
-        result = db.session.execute(statement)
+        for word in batch:
+            statement = sqlite_insert(ShortExplanation).values(word=word, explanation=explanations[word])
+            if word in stored:
+                statement = statement.on_conflict_do_update(
+                    index_elements=["word"], set_={"explanation": statement.excluded.explanation},
+                    where=ShortExplanation.explanation == stored[word])
+            else:
+                statement = statement.on_conflict_do_nothing(index_elements=["word"])
+            count += db.session.execute(statement).rowcount
         db.session.commit()
-        count += result.rowcount
     return count
 
 
@@ -899,7 +910,7 @@ def generate_short_explanations(words, api_key, model):
         headers={"Authorization": f"Bearer {api_key}"},
         json={"model": model, "response_format": {"type": "json_object"},
               "messages": [
-                  {"role": "system", "content": "Adj minden megadott héber szóhoz rövid magyar jelentést, kontextus nélkül a többértelműséget is jelezve. JSON objektumot adj explanations tömbbel; minden elem pontosan word és explanation szöveges mezőt tartalmazzon. Minden bemeneti szó pontosan egyszer szerepeljen, változatlanul."},
+                  {"role": "system", "content": "Minden megadott héber szóhoz adj pontosan egyetlen magyar szóból álló legvalószínűbb fordítást, írásjelek és magyarázat nélkül. JSON objektumot adj explanations tömbbel; minden elem pontosan word és explanation szöveges mezőt tartalmazzon. Minden bemeneti szó pontosan egyszer szerepeljen, változatlanul."},
                   {"role": "user", "content": json.dumps(words, ensure_ascii=False)},
               ]},
         timeout=30,
@@ -912,7 +923,7 @@ def generate_short_explanations(words, api_key, model):
     for item in items:
         word, explanation = item["word"], item["explanation"]
         if (not isinstance(word, str) or word not in words or word in result
-                or not isinstance(explanation, str) or not explanation.strip() or len(explanation.strip()) > 500):
+                or not isinstance(explanation, str) or not is_short_translation(explanation.strip())):
             raise ValueError("Érvénytelen AI-válasz")
         result[word] = explanation.strip()
     return result
