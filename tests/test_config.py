@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from dotenv import dotenv_values
 
@@ -24,6 +26,7 @@ def test_dotenv_persists_and_environment_overrides(tmp_path, monkeypatch):
     assert app.config["OPENAI_API_KEY"] == "example-key"
     assert app.config["OPENAI_MODEL"] == "example-model"
     assert app.config["SESSION_COOKIE_SECURE"] is True
+    assert app.config["PERMANENT_SESSION_LIFETIME"] == timedelta(days=30)
 
     monkeypatch.setenv("OPENAI_MODEL", "environment-model")
     env_file.write_text(env_file.read_text(encoding="utf-8").replace("example-key", "updated-key"), encoding="utf-8")

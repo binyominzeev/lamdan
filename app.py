@@ -194,7 +194,7 @@ def create_app(test_config=None):
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=config.get("SESSION_COOKIE_SECURE") == "1",
-        PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+        PERMANENT_SESSION_LIFETIME=timedelta(days=30),
         MAX_CONTENT_LENGTH=256 * 1024,
         APP_BASE_URL=config.get("APP_BASE_URL", "http://127.0.0.1:5000").rstrip("/"),
         OPENAI_API_KEY=config.get("OPENAI_API_KEY"),

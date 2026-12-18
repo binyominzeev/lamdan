@@ -12,7 +12,7 @@ cp -n .env.example .env
 python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-Új telepítésnél másold a generált értéket a projektkönyvtárban lévő `.env` fájl `SECRET_KEY=` sora után. Ha már van megfelelő `.env` fájlod, a másolás és a kulcsgenerálás kihagyható; ne írd felül a meglévő kulcsot, hogy a munkamenetek megmaradjanak. Ezután:
+Új telepítésnél másold a generált értéket a projektkönyvtárban lévő `.env` fájl `SECRET_KEY=` sora után. Ha már van megfelelő `.env` fájlod, a másolás és a kulcsgenerálás kihagyható; ne írd felül a meglévő kulcsot, hogy a munkamenetek megmaradjanak. A bejelentkezési munkamenet 30 napig érvényes, és használat közben megújul. Ezután:
 
 ```bash
 flask --app app:create_app init-db
