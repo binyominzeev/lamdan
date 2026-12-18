@@ -717,6 +717,58 @@ def test_assignment_push_for_new_group_members_only(application, client, monkeyp
     assert len(calls) == 2
 
 
+def test_new_group_member_receives_existing_group_assignments(application, client):
+    with application.app_context():
+        teacher = User.query.filter_by(username="tanar").one()
+        existing_students = [
+            User(name=name, username=name, role="student", teacher_id=teacher.id)
+            for name in ("elso", "masodik")
+        ]
+        new_student = User(name="uj", username="uj", role="student", teacher_id=teacher.id)
+        preassigned_student = User(name="mar_kapta", username="mar_kapta", role="student", teacher_id=teacher.id)
+        group_source = Source(teacher_id=teacher.id, title="Csoportfeladat", text="שלום")
+        individual_source = Source(teacher_id=teacher.id, title="Egyéni feladat", text="עולם")
+        group = Group(name="Csoport", teacher_id=teacher.id)
+        db.session.add_all([
+            *existing_students, new_student, preassigned_student, group_source, individual_source, group
+        ])
+        db.session.flush()
+        db.session.add_all([
+            Membership(group_id=group.id, student_id=student.id) for student in existing_students
+        ])
+        db.session.add_all([
+            Assignment(source_id=group_source.id, student_id=student.id, instructions="Olvassátok el!")
+            for student in existing_students
+        ])
+        db.session.add(Assignment(
+            source_id=individual_source.id, student_id=existing_students[0].id, instructions="Csak neki"
+        ))
+        db.session.add(Assignment(source_id=group_source.id, student_id=preassigned_student.id))
+        group_id, new_student_id, preassigned_student_id = group.id, new_student.id, preassigned_student.id
+        db.session.commit()
+
+    login(client, "tanar", "teacher-password")
+    response = post(
+        client, f"/tanar/csoport/{group_id}/tag", {"student_id": str(new_student_id)}, follow=True
+    )
+    assert "1 korábbi feladatot is megkapott" in response.get_data(as_text=True)
+    with application.app_context():
+        assignment = Assignment.query.filter_by(student_id=new_student_id).one()
+        assert assignment.source.title == "Csoportfeladat"
+        assert assignment.instructions == "Olvassátok el!"
+        assert Message.query.filter_by(student_id=new_student_id).one().text == "Új feladatot kaptál: Csoportfeladat"
+
+    post(client, f"/tanar/csoport/{group_id}/tag", {"student_id": str(new_student_id)})
+    with application.app_context():
+        assert Assignment.query.filter_by(student_id=new_student_id).count() == 1
+        assert Message.query.filter_by(student_id=new_student_id).count() == 1
+
+    post(client, f"/tanar/csoport/{group_id}/tag", {"student_id": str(preassigned_student_id)})
+    with application.app_context():
+        assert Assignment.query.filter_by(student_id=preassigned_student_id).count() == 1
+        assert Message.query.filter_by(student_id=preassigned_student_id).count() == 0
+
+
 def test_assignment_without_push_configuration_is_saved(application, client):
     with application.app_context():
         teacher = User.query.filter_by(username="tanar").one()

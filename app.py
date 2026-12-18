@@ -533,9 +533,53 @@ def create_app(test_config=None):
             abort(404)
         student = owned_student(teacher, request.form.get("student_id", type=int))
         if not db.session.get(Membership, (group.id, student.id)):
+            existing_student_ids = [
+                membership.student_id for membership in Membership.query.filter_by(group_id=group.id).all()
+            ]
+            assignments_by_source = {}
+            if existing_student_ids:
+                existing_assignments = Assignment.query.filter(
+                    Assignment.student_id.in_(existing_student_ids)
+                ).order_by(Assignment.id).all()
+                for assignment in existing_assignments:
+                    assignments_by_source.setdefault(assignment.source_id, []).append(assignment)
+            group_assignments = [
+                assignments[0] for assignments in assignments_by_source.values()
+                if len({assignment.student_id for assignment in assignments}) == len(existing_student_ids)
+            ]
+            assigned_source_ids = {
+                assignment.source_id for assignment in Assignment.query.filter_by(student_id=student.id).all()
+            }
+            group_assignments = [
+                assignment for assignment in group_assignments if assignment.source_id not in assigned_source_ids
+            ]
             db.session.add(Membership(group_id=group.id, student_id=student.id))
+            for assignment in group_assignments:
+                db.session.add(Assignment(
+                    source_id=assignment.source_id,
+                    student_id=student.id,
+                    instructions=assignment.instructions,
+                ))
+                db.session.add(Message(
+                    teacher_id=teacher.id,
+                    student_id=student.id,
+                    text=f"Új feladatot kaptál: {assignment.source.title}",
+                ))
             db.session.commit()
-        flash("A csoporttagságot mentettük.")
+            if group_assignments:
+                flash(f"A csoporttagságot mentettük; {len(group_assignments)} korábbi feladatot is megkapott.")
+                if not app.config["VAPID_PRIVATE_KEY"]:
+                    flash("A feladatokat mentettük, de a push értesítések nincsenek beállítva.", "error")
+                else:
+                    subscribed, failures = send_push_notifications([student.id])
+                    if student.id not in subscribed:
+                        flash("A tanulónak nincs bekapcsolt push értesítése.")
+                    if failures:
+                        flash(f"A feladatokat mentettük, de {failures} eszközre nem sikerült push értesítést küldeni.", "error")
+            else:
+                flash("A csoporttagságot mentettük.")
+        else:
+            flash("A csoporttagságot mentettük.")
         return redirect(url_for("teacher_dashboard"))
 
     @app.post("/tanar/forras")
